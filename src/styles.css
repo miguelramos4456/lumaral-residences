@@ -190,7 +190,7 @@ p { margin: 0 0 1em; }
 .loader { position: fixed; left: 50%; bottom: 22px; z-index: 25; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-radius: 999px; background: rgba(247, 241, 231, 0.92); font-size: 0.78rem; opacity: 0; transition: opacity 0.4s; pointer-events: none; }
 .loader.on { opacity: 1; }
 .loader-bar { width: 60px; height: 3px; border-radius: 3px; background: var(--sand); position: relative; overflow: hidden; }
-.loader-bar::after { content: ''; position: absolute; inset: 0; width: var(--p, 10%); background: var(--terra); transition: width 0.3s; }
+.loader-bar::after { content: ''; position: absolute; inset: 0; background: var(--terra); transform: scaleX(var(--p, 0.1)); transform-origin: left; transition: transform 0.3s; }
 
 /* ---------- Sections ---------- */
 main { position: relative; z-index: 1; pointer-events: none; }

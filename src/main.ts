@@ -162,7 +162,7 @@ if (html.classList.contains('no3d')) {
             $$('.lt-opt').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
           },
           onProgress: (p) => {
-            loader.style.setProperty('--p', Math.round(p * 100) + '%');
+            loader.style.setProperty('--p', p.toFixed(2));
             if (p >= 1) setTimeout(() => loader.classList.remove('on'), 300);
           },
         }),
