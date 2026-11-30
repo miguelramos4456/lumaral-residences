@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Lumaral Residences · Sea-view apartments, Costa del Sol (concept build)</title>
+  <meta name="description" content="Lumaral Residences: 40 off-plan sea-view apartments with terraces and a pool, explored in real-time 3D. Concept build by WorldOnOrbit. Fictional development, not a real property offer." />
+  <meta name="theme-color" content="#F7F1E7" />
+  <link rel="canonical" href="https://miguelramos4456.github.io/lumaral-residences/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Lumaral Residences · 3D off-plan property website (concept build)" />
+  <meta property="og:description" content="A real-time 3D website for a fictional Costa del Sol development: aerial tour, 3D location map, unit picker, show apartment and amenities. Concept build by WorldOnOrbit. Fictional development, not a real property offer." />
+  <meta property="og:image" content="https://miguelramos4456.github.io/lumaral-residences/stills/og.jpg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:url" content="https://miguelramos4456.github.io/lumaral-residences/" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+  <link rel="preload" href="fonts/cormorant-500.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="fonts/manrope.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" as="image" href="stills/hero-800.webp" imagesrcset="stills/hero-800.webp 800w, stills/hero-1600.webp 1600w" imagesizes="100vw" fetchpriority="high" />
+  <script>
+    /* Decide the experience before first paint: no-WebGL or reduced-motion visitors get stills + list view. */
+    (function () {
+      var d = document.documentElement, ok = false;
+      try { var c = document.createElement('canvas'); ok = !!(window.WebGLRenderingContext && (c.getContext('webgl2') || c.getContext('webgl'))); } catch (e) {}
+      var rm = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+      var force = /[?&]3d=1/.test(location.search);
+      d.className += (ok && (!rm || force)) ? ' js webgl' : ' js no3d' + (ok ? ' can3d' : '');
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip" href="#homes">Skip to the homes list</a>
+
+  <header class="top" id="top">
+    <a class="brand" href="#hero" aria-label="Lumaral Residences, back to top">
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="13" r="6.5" /><path d="M3 21.5c4.5-2.6 8.5-2.6 13 0s8.5 2.6 13 0M3 26.5c4.5-2.6 8.5-2.6 13 0s8.5 2.6 13 0" /></svg>
+      <span>Lumaral</span>
+    </a>
+    <nav class="nav" aria-label="Sections">
+      <a href="#location">Location</a>
+      <a href="#homes">Homes</a>
+      <a href="#inside">Show apartment</a>
+      <a href="#amenities">Amenities</a>
+      <a href="#gallery">Gallery</a>
+    </nav>
+    <div class="top-actions">
+      <div class="light-toggle" role="group" aria-label="Scene lighting" data-mode="sunset" hidden>
+        <button type="button" class="lt-opt" data-mode="day" aria-pressed="false">Midday</button><button type="button" class="lt-opt" data-mode="sunset" aria-pressed="true">Sunset</button>
+      </div>
+      <a class="btn btn-solid btn-sm" href="#register">Register interest</a>
+    </div>
+  </header>
+
+  <div id="stage" aria-hidden="true">
+    <picture class="stage-still">
+      <img src="stills/hero-1600.webp" srcset="stills/hero-800.webp 800w, stills/hero-1600.webp 1600w" sizes="100vw" alt="" width="1600" height="1000" fetchpriority="high" decoding="async" />
+    </picture>
+    <div id="labels"></div>
+    <div class="stage-shade"></div>
+  </div>
+  <div class="loader" aria-live="polite"><span class="loader-bar"></span><span class="loader-text">Loading the 3D model</span></div>
+
+  <main id="main">
+    <section id="hero" class="sec sec-hero" data-cam="hero" aria-labelledby="hero-title">
+      <div class="hero-inner">
+        <p class="eyebrow">Costa del Sol · 40 apartments · Off-plan launch</p>
+        <h1 id="hero-title">Every terrace faces the <em>evening sea.</em></h1>
+        <p class="lede">Lumaral Residences: forty apartments in three low-rise buildings above the beach, with a pool, gardens and wide south-facing terraces. Explore the whole scheme in 3D before a single wall goes up.</p>
+        <div class="cta-row">
+          <a class="btn btn-solid" href="#register">Register interest</a>
+          <a class="btn btn-ghost" href="#homes">Find your home</a>
+        </div>
+        <p class="concept-chip">Concept build. Fictional development, not a real offer.</p>
+      </div>
+      <p class="scroll-cue" aria-hidden="true"><span></span>Scroll to explore</p>
+    </section>
+
+    <section id="location" class="sec sec-location" data-cam="location" aria-labelledby="loc-title">
+      <div class="panel panel-left">
+        <p class="eyebrow">Location</p>
+        <h2 id="loc-title">Three minutes to the sand. Ten to almost everything else.</h2>
+        <p>Lumaral sits on a low rise above the beach, between a fishing-town centre and a working marina, with golf behind and the airport a short drive along the coast.</p>
+        <ul class="times" aria-label="Travel times (illustrative)">
+          <li><span>Beach</span><b>3 min walk</b></li>
+          <li><span>Old town</span><b>8 min drive</b></li>
+          <li><span>Marina</span><b>10 min drive</b></li>
+          <li><span>Golf club</span><b>6 min drive</b></li>
+          <li><span>International airport</span><b>35 min drive</b></li>
+        </ul>
+        <p class="fine">Travel times are illustrative for this fictional location.</p>
+        <img class="still" data-src="stills/location.webp" alt="3D map of the coast with the beach, old town, marina, golf club and airport labelled around the development" width="1600" height="1000" loading="lazy" />
+      </div>
+    </section>
+
+    <section id="homes" class="sec sec-homes" data-cam="homes" aria-labelledby="homes-title">
+      <div class="panel panel-right picker">
+        <div class="picker-head">
+          <p class="eyebrow">Find your home</p>
+          <h2 id="homes-title">Choose an apartment</h2>
+          <p class="picker-hint only3d">Tap any apartment on the buildings, or use the list.</p>
+          <ul class="legend" aria-label="Key">
+            <li><i class="dot available"></i>Available</li>
+            <li><i class="dot reserved"></i>Reserved</li>
+            <li><i class="dot sold"></i>Sold</li>
+          </ul>
+          <div class="filters" role="group" aria-label="Filter by bedrooms">
+            <button type="button" class="chip is-on" data-beds="all" aria-pressed="true">All</button>
+            <button type="button" class="chip" data-beds="1" aria-pressed="false">1 bed</button>
+            <button type="button" class="chip" data-beds="2" aria-pressed="false">2 bed</button>
+            <button type="button" class="chip" data-beds="3" aria-pressed="false">3 bed</button>
+          </div>
+        </div>
+        <div class="unit-detail" id="unit-detail" aria-live="polite" hidden></div>
+        <div class="unit-list-wrap">
+          <table class="unit-list">
+            <caption class="sr-only">All 40 apartments with status and illustrative price. Select a row to see its floor plan.</caption>
+            <thead><tr><th scope="col">Home</th><th scope="col">Type</th><th scope="col">Floor</th><th scope="col">Price</th><th scope="col">Status</th></tr></thead>
+            <tbody id="unit-rows"></tbody>
+          </table>
+        </div>
+        <p class="fine">Prices, availability and specifications are illustrative only.</p>
+      </div>
+    </section>
+
+    <section id="inside" class="sec sec-inside" data-cam="inside" aria-labelledby="inside-title">
+      <div class="panel panel-left">
+        <p class="eyebrow">Show apartment · <span class="show-id">A-2.2</span></p>
+        <h2 id="inside-title">Step inside before it's built.</h2>
+        <p>Open-plan living, a kitchen with an island, a bedroom that wakes up to the sea, and a terrace deep enough for long dinners. Walk the show apartment in 3D.</p>
+        <div class="only3d">
+          <button class="btn btn-solid" type="button" id="step-inside">Step inside</button>
+          <div class="rooms" id="rooms" role="group" aria-label="Rooms" hidden>
+            <button type="button" class="chip" data-room="living">Living room</button>
+            <button type="button" class="chip" data-room="kitchen">Kitchen</button>
+            <button type="button" class="chip" data-room="bedroom">Bedroom</button>
+            <button type="button" class="chip" data-room="terrace">Terrace</button>
+            <button type="button" class="chip chip-out" id="step-out">Step outside</button>
+          </div>
+          <p class="fine look-hint" hidden>Drag to look around. On a phone you can also tilt it.</p>
+        </div>
+        <img class="still" data-src="stills/interior.webp" alt="Show apartment living room with a sofa, dining table and full-height glazing onto the sea-view terrace" width="1600" height="1000" loading="lazy" />
+      </div>
+    </section>
+
+    <section id="amenities" class="sec sec-amenities" aria-labelledby="amen-title">
+      <h2 id="amen-title" class="sr-only">Amenities</h2>
+      <article class="amenity" data-cam="pool">
+        <div class="panel panel-left caption">
+          <p class="eyebrow">Amenities · 01</p>
+          <h3>A 25-metre pool facing the sea</h3>
+          <p>Sun deck, shaded loungers and an infinity edge that lines up with the horizon.</p>
+          <img class="still" data-src="stills/pool.webp" alt="Pool and sun deck between the buildings at sunset" width="1600" height="1000" loading="lazy" />
+        </div>
+      </article>
+      <article class="amenity" data-cam="gardens">
+        <div class="panel panel-right caption">
+          <p class="eyebrow">Amenities · 02</p>
+          <h3>Mediterranean gardens</h3>
+          <p>Olive trees, lavender and palms on low-water planting, with paths down to the beach gate.</p>
+          <img class="still" data-src="stills/gardens.webp" alt="Gardens with olive trees, palms and paths" width="1600" height="1000" loading="lazy" />
+        </div>
+      </article>
+      <article class="amenity" data-cam="gym">
+        <div class="panel panel-left caption">
+          <p class="eyebrow">Amenities · 03</p>
+          <h3>Glass-walled gym pavilion</h3>
+          <p>Cardio and free weights in a pavilion that opens onto the garden.</p>
+          <img class="still" data-src="stills/gym.webp" alt="Glass gym pavilion in the garden" width="1600" height="1000" loading="lazy" />
+        </div>
+      </article>
+      <article class="amenity" data-cam="parking">
+        <div class="panel panel-right caption">
+          <p class="eyebrow">Amenities · 04</p>
+          <h3>Parking under solar canopies</h3>
+          <p>One space per home with EV charging, plus covered visitor parking.</p>
+          <img class="still" data-src="stills/parking.webp" alt="Car park under solar canopies behind the buildings" width="1600" height="1000" loading="lazy" />
+        </div>
+      </article>
+    </section>
+
+    <section id="register" class="sec sec-register" data-cam="register" aria-labelledby="reg-title">
+      <div class="panel panel-form">
+        <p class="eyebrow">Register interest</p>
+        <h2 id="reg-title">Be first to choose.</h2>
+        <p>Registered buyers receive the price list, specification and reservation terms before public release.</p>
+        <form id="reg-form" novalidate>
+          <div class="field"><label for="f-name">Full name</label><input id="f-name" name="name" autocomplete="name" required /></div>
+          <div class="field"><label for="f-email">Email</label><input id="f-email" name="email" type="email" autocomplete="email" required /></div>
+          <div class="field-row">
+            <div class="field"><label for="f-phone">Phone <span class="opt">(optional)</span></label><input id="f-phone" name="phone" type="tel" autocomplete="tel" /></div>
+            <div class="field"><label for="f-beds">Bedrooms</label>
+              <select id="f-beds" name="beds"><option>Any</option><option>1 bedroom</option><option>2 bedrooms</option><option>3 bedrooms</option><option>Penthouse</option></select>
+            </div>
+          </div>
+          <div class="field"><label for="f-unit">Apartment of interest <span class="opt">(optional)</span></label><input id="f-unit" name="unit" placeholder="e.g. A-2.2" /></div>
+          <label class="check"><input type="checkbox" name="consent" required /> <span>I agree to be contacted about Lumaral Residences.</span></label>
+          <button class="btn btn-solid btn-block" type="submit">Register interest</button>
+          <p class="form-note fine" role="status" aria-live="polite">This is a concept demo: the form doesn't send anything.</p>
+        </form>
+        <img class="still" data-src="stills/register.webp" alt="Terrace view over the sea at sunset" width="1600" height="1000" loading="lazy" />
+      </div>
+    </section>
+
+    <section id="gallery" class="sec sec-gallery" aria-labelledby="gal-title">
+      <div class="gallery-inner">
+        <p class="eyebrow">Gallery</p>
+        <h2 id="gal-title">Captured from the 3D model</h2>
+        <p class="gal-lede">Every image on this page is a still from the same real-time scene you've just scrolled through, rendered in the browser.</p>
+        <div class="gal-grid">
+          <figure class="g-wide"><img src="stills/hero-1600.webp" alt="Aerial view of the three buildings above the beach at golden hour" width="1600" height="1000" loading="lazy" decoding="async" /><figcaption>The scheme at golden hour</figcaption></figure>
+          <figure><img src="stills/pool.webp" alt="Pool deck between the buildings" width="1600" height="1000" loading="lazy" decoding="async" /><figcaption>Pool deck</figcaption></figure>
+          <figure><img src="stills/interior.webp" alt="Show apartment living room" width="1600" height="1000" loading="lazy" decoding="async" /><figcaption>Show apartment, living</figcaption></figure>
+          <figure><img src="stills/day.webp" alt="The development at midday with the sea behind" width="1600" height="1000" loading="lazy" decoding="async" /><figcaption>Midday</figcaption></figure>
+          <figure><img src="stills/register.webp" alt="Terrace view of the sea at sunset" width="1600" height="1000" loading="lazy" decoding="async" /><figcaption>Penthouse terrace, sunset</figcaption></figure>
+          <figure class="g-wide"><img src="stills/location.webp" alt="3D map of the surrounding coast" width="1600" height="1000" loading="lazy" decoding="async" /><figcaption>The coast in 3D</figcaption></figure>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="foot-inner">
+      <p class="foot-brand">Lumaral Residences <span>by Ondaterra Living</span></p>
+      <p class="disclaimer"><strong>Concept build by WorldOnOrbit. Fictional development, not a real property offer.</strong> Lumaral Residences and Ondaterra Living are invented names. All prices, unit counts, dates, travel times and specifications are illustrative.</p>
+      <p class="credit">Designed and built in Three.js by <a href="https://worldonorbit.com/services/3d-websites-for-property-developers">WorldOnOrbit</a>, 3D websites for property developers.</p>
+    </div>
+  </footer>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
