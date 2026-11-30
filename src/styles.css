@@ -146,7 +146,7 @@ html.is-ready .intro-inner { opacity: 0; transform: translateY(-40px); }
   min-height: 62px; padding: 0 10px 0 30px; border-radius: 999px; cursor: pointer;
   border: 1px solid rgba(244, 238, 228, 0.28); background: rgba(244, 238, 228, 0.06);
   color: var(--paper); font-size: 0.86rem; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase;
-  animation: rise 1.6s var(--ease) 0.8s both; transition: border-color 0.4s, background-color 0.4s, padding 0.6s var(--ease);
+  animation: rise 1.6s var(--ease) 0.8s both; transition: border-color 0.4s, background-color 0.4s;
 }
 .enter:hover { border-color: rgba(244, 238, 228, 0.6); background: rgba(244, 238, 228, 0.1); }
 .enter-fill { position: absolute; inset: 0; background: linear-gradient(90deg, var(--accent-lo), var(--accent)); transform-origin: left; transform: scaleX(0); transition: transform 0.7s var(--ease); z-index: 0; }
@@ -156,8 +156,8 @@ html.is-loading .enter .enter-fill { transform: scaleX(var(--p, 0.03)); }
 .enter-icon { position: relative; z-index: 1; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--accent); transition: transform 0.5s var(--ease), opacity 0.4s; }
 .enter-icon svg { width: 18px; height: 18px; fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .enter:hover .enter-icon { transform: translateX(4px); }
-html.is-loading .enter { cursor: progress; padding-right: 30px; border-color: rgba(244, 238, 228, 0.18); }
-html.is-loading .enter-icon { opacity: 0; width: 0; margin-left: -18px; }
+html.is-loading .enter { cursor: progress; border-color: rgba(244, 238, 228, 0.18); }
+html.is-loading .enter-icon { opacity: 0; transform: scale(0.6); }
 .intro-note { position: relative; z-index: 1; padding: 0 var(--gutter) 28px; font-size: 0.72rem; color: var(--mute); letter-spacing: 0.04em; margin: 0; }
 .nojs-enter { display: none; }
 html.no3d .nojs-enter { display: inline-flex; }
