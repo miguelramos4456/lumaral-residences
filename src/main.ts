@@ -84,7 +84,7 @@ function renderDetail(u: Unit | null) {
       </div>
     </div>
     <div class="ud-actions">
-      ${sold ? '' : `<a class="btn btn-solid" href="#register" data-unit="${u.id}">Register for ${u.id}</a>`}
+      ${sold ? '' : `<a class="btn btn-accent" href="#register" data-unit="${u.id}">Register for ${u.id}</a>`}
       ${u.type.id === '2B' && html.classList.contains('webgl') ? `<a class="btn btn-ghost" href="#inside">See the show apartment</a>` : ''}
     </div>`;
   $('.ud-close', detail).addEventListener('click', () => pick(null, 'list'));
@@ -131,8 +131,34 @@ form.addEventListener('submit', (e) => {
 const html = document.documentElement;
 const base = import.meta.env.BASE_URL;
 function loadStills() {
-  $$<HTMLImageElement>('img.still[data-src]').forEach((img) => (img.src = base + img.dataset.src!.replace(/^\//, '')));
+  $$<HTMLImageElement>('img[data-src]').forEach((img) => (img.src = base + img.dataset.src!.replace(/^\//, '')));
 }
+
+/* ---------- Chapter rail: active chapter + scroll progress ---------- */
+const railLinks = $$<HTMLAnchorElement>('.rail a[data-ch]');
+const railFill = $('.rail-line i');
+const chapters = railLinks.map((a) => document.getElementById(a.dataset.ch!)!).filter(Boolean);
+let railTick = false;
+const updateRail = () => {
+  railTick = false;
+  const y = scrollY + innerHeight * 0.45;
+  let cur = chapters[0]?.id;
+  for (const el of chapters) if (el.offsetTop <= y) cur = el.id;
+  railLinks.forEach((a) => a.classList.toggle('on', a.dataset.ch === cur));
+  const max = document.documentElement.scrollHeight - innerHeight;
+  railFill.style.transform = `scaleY(${max > 0 ? Math.min(1, scrollY / max) : 0})`;
+};
+addEventListener('scroll', () => { if (!railTick) { railTick = true; requestAnimationFrame(updateRail); } }, { passive: true });
+updateRail();
+
+const intro = $('#intro');
+const enterBtn = $<HTMLButtonElement>('#enter');
+const enterLabel = $('.enter-label', intro);
+const liftIntro = () => {
+  html.classList.remove('is-loading');
+  html.classList.add('is-ready');
+  setTimeout(() => intro.setAttribute('hidden', ''), 1800);
+};
 
 if (html.classList.contains('no3d')) {
   loadStills();
@@ -145,9 +171,11 @@ if (html.classList.contains('no3d')) {
     $('.cta-row').appendChild(a);
   }
 } else {
+  const steps = ['Preparing the residences', 'Laying the terraces', 'Planting the gardens', 'Filling the pool', 'Setting the evening light'];
   const boot = () => {
-    const loader = $('.loader');
-    loader.classList.add('on');
+    html.classList.add('is-loading');
+    enterBtn.setAttribute('aria-disabled', 'true');
+    enterLabel.textContent = 'Preparing the residences';
     import('./scene/world')
       .then(({ startWorld }) =>
         startWorld({
@@ -162,13 +190,14 @@ if (html.classList.contains('no3d')) {
             $$('.lt-opt').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
           },
           onProgress: (p) => {
-            loader.style.setProperty('--p', p.toFixed(2));
-            if (p >= 1) setTimeout(() => loader.classList.remove('on'), 300);
+            enterBtn.style.setProperty('--p', p.toFixed(3));
+            enterLabel.textContent = `${steps[Math.min(steps.length - 1, Math.floor(p * steps.length))]} · ${Math.round(p * 100)}%`;
           },
         }),
       )
       .then((api) => {
         world = api;
+        liftIntro();
         $('.light-toggle').hidden = false;
         $$('.lt-opt').forEach((b) => b.addEventListener('click', () => api.setLighting(b.dataset.mode as 'day' | 'sunset')));
         $('#step-inside').addEventListener('click', () => api.enterInterior());
@@ -179,34 +208,29 @@ if (html.classList.contains('no3d')) {
       })
       .catch((err) => {
         console.error(err);
-        loader.classList.remove('on');
         html.classList.replace('webgl', 'no3d');
         loadStills();
+        liftIntro();
       });
   };
-  // The first screen (headline, CTA and a still rendered from the 3D scene) is plain HTML.
-  // The 3D bundle is only fetched and built when the visitor starts to interact (scroll, tap,
-  // key, pointer), or after a few idle seconds for visitors who just watch the hero.
+  // The intro (brand + Enter) is plain HTML and paints immediately. The 3D bundle is fetched and built
+  // only when the visitor engages: the Enter button or any scroll, tap or key press.
   let started = false;
   const go = () => {
     if (started) return;
     started = true;
     boot();
   };
-  const evs = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart', 'scroll'];
+  enterBtn.addEventListener('click', go);
+  // capture mode (renders the gallery stills) starts straight away
+  if (/[?&]shot=/.test(location.search)) go();
+  const evs = ['pointerdown', 'keydown', 'wheel', 'touchstart', 'scroll'];
   const kick = () => {
     evs.forEach((ev) => window.removeEventListener(ev, kick));
     go();
   };
   evs.forEach((ev) => addEventListener(ev, kick, { passive: true }));
-  const fallback = () => setTimeout(() => ('requestIdleCallback' in window ? requestIdleCallback(go, { timeout: 2000 }) : go()), 6000);
-  if (document.readyState === 'complete') fallback();
-  else addEventListener('load', fallback, { once: true });
+
 }
 
 export const SHOW_ID = SHOW_UNIT_ID;
-
-// hero text shade only while at the top
-const topFlag = () => document.body.classList.toggle('at-top', scrollY < innerHeight * 0.6);
-topFlag();
-addEventListener('scroll', topFlag, { passive: true });

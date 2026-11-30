@@ -2,3 +2,7 @@ node_modules
 dist
 *.log
 .lighthouse
+models-src/*.glb
+blender/out/
+blender/diag/
+.lighthouse/

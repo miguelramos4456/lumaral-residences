@@ -21,9 +21,9 @@ export interface BuildingsResult {
 }
 
 export const STATUS_COLOR = {
-  available: new THREE.Color('#33b083'),
-  reserved: new THREE.Color('#e9a93a'),
-  sold: new THREE.Color('#c0605a'),
+  available: new THREE.Color('#4f9e78'),
+  reserved: new THREE.Color('#d4a24c'),
+  sold: new THREE.Color('#a95a50'),
   muted: new THREE.Color('#d9d2c6'),
 };
 
@@ -130,6 +130,7 @@ export function buildBuildings(mats: Mats): BuildingsResult {
     cast: ['render', 'terra', 'stone', 'wood'],
     receive: ['render', 'stone', 'roof', 'terra'],
   });
+  merged.name = 'building-kit';
   group.add(merged, glazing, overlay);
   glazing.castShadow = false;
   glazing.receiveShadow = false;

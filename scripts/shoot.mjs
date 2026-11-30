@@ -15,7 +15,7 @@ const page = await browser.newPage({ viewport: { width: W, height: H }, deviceSc
 page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') console.log('[console]', m.text()); });
 page.on('pageerror', (e) => console.log('[pageerror]', e.message));
 const first = shots[0].split(':');
-await page.goto(`${base}?shot=${first[0]}&mode=${first[1] || 'sunset'}`, { waitUntil: 'load' });
+await page.goto(`${base}?shot=${first[0]}&mode=${first[1] || 'sunset'}${flags.q ? '&' + flags.q : ''}`, { waitUntil: 'load' });
 await page.waitForFunction(() => window.__shotReady === true, null, { timeout: 120000 });
 await page.addStyleTag({ content: 'header,main,footer,.loader,.stage-still,.stage-shade{display:none!important} #labels{display:' + (flags.labels ? 'block' : 'none') + '!important}' });
 for (const s of shots) {

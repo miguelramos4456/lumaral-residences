@@ -14,8 +14,19 @@ export interface InteriorRoom {
 export interface Interior {
   group: THREE.Group;
   rooms: InteriorRoom[];
+  furniture: FurnitureSlot[];
+  materials: Record<MaterialKey, THREE.MeshStandardMaterial>;
   setEvening(t: number): void;
   dispose(): void;
+}
+
+export interface FurnitureSlot {
+  file: string;
+  id: string;
+  position: THREE.Vector3;
+  rotationY: number;
+  size: THREE.Vector3;
+  object: THREE.Object3D;
 }
 
 type MaterialKey = 'wall' | 'oak' | 'travertine' | 'linen' | 'terracotta' |
@@ -45,7 +56,9 @@ export function buildInterior(): Interior {
       metalness: 0, roughness: 0.08, side: THREE.DoubleSide,
     }),
   };
-  const batches = new Map<MaterialKey, THREE.BufferGeometry[]>();
+  const fixedBatches = new Map<MaterialKey, THREE.BufferGeometry[]>();
+  let batches = fixedBatches;
+  const furniture: FurnitureSlot[] = [];
   const ownedGeometries: THREE.BufferGeometry[] = [];
   const extraMaterials: THREE.Material[] = [];
   let artworkTexture: THREE.CanvasTexture | undefined;
@@ -129,6 +142,56 @@ export function buildInterior(): Interior {
     cylinder('glow', x, tableY + 0.39, z, 0.11, 0.17, 0.22, 12);
   }
 
+  function mergeBatch(target: THREE.Group, source: Map<MaterialKey, THREE.BufferGeometry[]>): void {
+    for (const [key, pieces] of source) {
+      const merged = mergeGeometries(pieces, false);
+      for (const part of pieces) part.dispose();
+      if (!merged) throw new Error(`Could not merge interior ${key} geometry`);
+      ownedGeometries.push(merged);
+      const mesh = new THREE.Mesh(merged, materials[key]);
+      mesh.name = key;
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
+      target.add(mesh);
+    }
+  }
+
+  function piece(id: string, file: string, build: () => void, rotationY = 0): void {
+    const pieceBatches = new Map<MaterialKey, THREE.BufferGeometry[]>();
+    batches = pieceBatches;
+    try { build(); } finally { batches = fixedBatches; }
+    const object = new THREE.Group();
+    object.name = id;
+    mergeBatch(object, pieceBatches);
+    object.updateMatrixWorld(true);
+    const worldBox = new THREE.Box3().setFromObject(object);
+    const pivot = new THREE.Vector3(
+      (worldBox.min.x + worldBox.max.x) / 2, worldBox.min.y,
+      (worldBox.min.z + worldBox.max.z) / 2,
+    );
+    // Undo the presentation rotation before measuring the GLB's local frame.
+    const inverse = new THREE.Matrix4().makeTranslation(-pivot.x, -pivot.y, -pivot.z)
+      .premultiply(new THREE.Matrix4().makeRotationY(-rotationY))
+      .premultiply(new THREE.Matrix4().makeTranslation(pivot.x, pivot.y, pivot.z));
+    for (const child of object.children) {
+      if (child instanceof THREE.Mesh) child.geometry.applyMatrix4(inverse);
+    }
+    object.updateMatrixWorld(true);
+    const localBox = new THREE.Box3().setFromObject(object);
+    const localCenter = new THREE.Vector3(
+      (localBox.min.x + localBox.max.x) / 2, localBox.min.y,
+      (localBox.min.z + localBox.max.z) / 2,
+    );
+    for (const child of object.children) {
+      if (child instanceof THREE.Mesh) child.geometry.translate(-localCenter.x, -localCenter.y, -localCenter.z);
+    }
+    const position = localCenter.clone().sub(pivot).applyAxisAngle(new THREE.Vector3(0, 1, 0), rotationY).add(pivot);
+    object.position.copy(position);
+    object.rotation.y = rotationY;
+    group.add(object);
+    furniture.push({ id, file, position: position.clone(), rotationY, size: localBox.getSize(new THREE.Vector3()), object });
+  }
+
   // Shell: solid inward-facing box surfaces provide opaque outside occlusion.
   box('oak', 0, -0.13, 0, 10.6, 0.26, 13);
   box('travertine', 0, -0.125, 8, 10.6, 0.25, 3);
@@ -169,50 +232,72 @@ export function buildInterior(): Interior {
   sphere('brass', 3.92, 1.03, -2.53, 0.028, 0.028, 0.028);
 
   // Living room: broad low sofa with a chaise toward the glass.
-  box('linen', -2.58, 0.39, 3.83, 3.15, 0.25, 1.05);
-  box('linen', -4.02, 0.55, 4.5, 0.78, 0.25, 2.35);
-  box('linen', -2.58, 0.78, 3.35, 3.15, 0.72, 0.2);
-  box('linen', -4.14, 0.63, 3.83, 0.18, 0.65, 1.12);
-  box('linen', -1.02, 0.63, 3.83, 0.18, 0.65, 1.12);
-  box('terracotta', -3.31, 0.68, 3.73, 0.45, 0.13, 0.44, 0.2);
-  box('terracotta', -1.72, 0.68, 3.73, 0.44, 0.13, 0.43, -0.15);
-  cylinder('linen', -2.05, 0.018, 5.12, 1.42, 1.42, 0.035, 24);
-  box('travertine', -2.07, 0.39, 5.13, 1.35, 0.105, 0.68);
-  box('travertine', -2.56, 0.19, 5.13, 0.13, 0.34, 0.53);
-  box('travertine', -1.58, 0.19, 5.13, 0.13, 0.34, 0.53);
-  box('oak', -4.88, 0.37, 1.96, 0.42, 0.55, 2.18);
-  box('bronze', -4.62, 1.35, 1.97, 0.035, 0.94, 1.57);
-  box('linen', -0.23, 0.47, 4.79, 0.74, 0.22, 0.75, -0.3);
-  box('linen', -0.09, 0.78, 4.48, 0.7, 0.63, 0.18, -0.3);
-  cylinder('brass', -4.65, 0.035, 4.98, 0.22, 0.22, 0.04);
-  cylinder('brass', -4.65, 0.81, 4.98, 0.018, 0.018, 1.55);
-  cylinder('glow', -4.65, 1.67, 4.98, 0.24, 0.35, 0.26, 12);
-  planter(-4.76, 5.8, true);
+  piece('sofa', 'sofa.glb', () => {
+    box('linen', -2.58, 0.39, 3.83, 3.15, 0.25, 1.05);
+    box('linen', -4.02, 0.55, 4.5, 0.78, 0.25, 2.35);
+    box('linen', -2.58, 0.78, 3.35, 3.15, 0.72, 0.2);
+    box('linen', -4.14, 0.63, 3.83, 0.18, 0.65, 1.12);
+    box('linen', -1.02, 0.63, 3.83, 0.18, 0.65, 1.12);
+    box('terracotta', -3.31, 0.68, 3.73, 0.45, 0.13, 0.44, 0.2);
+    box('terracotta', -1.72, 0.68, 3.73, 0.44, 0.13, 0.43, -0.15);
+  });
+  piece('living-rug', 'rug.glb', () => {
+    cylinder('linen', -2.05, 0.018, 5.12, 1.42, 1.42, 0.035, 24);
+  });
+  piece('coffee-table', 'coffee-table.glb', () => {
+    box('travertine', -2.07, 0.39, 5.13, 1.35, 0.105, 0.68);
+    box('travertine', -2.56, 0.19, 5.13, 0.13, 0.34, 0.53);
+    box('travertine', -1.58, 0.19, 5.13, 0.13, 0.34, 0.53);
+  });
+  piece('sideboard', 'sideboard.glb', () => {
+    box('oak', -4.88, 0.37, 1.96, 0.42, 0.55, 2.18);
+    box('bronze', -4.62, 1.35, 1.97, 0.035, 0.94, 1.57);
+  });
+  piece('armchair', 'armchair.glb', () => {
+    box('linen', -0.23, 0.47, 4.79, 0.74, 0.22, 0.75, -0.3);
+    box('linen', -0.09, 0.78, 4.48, 0.7, 0.63, 0.18, -0.3);
+  }, -0.3);
+  piece('floor-lamp', 'floor-lamp.glb', () => {
+    cylinder('brass', -4.65, 0.035, 4.98, 0.22, 0.22, 0.04);
+    cylinder('brass', -4.65, 0.81, 4.98, 0.018, 0.018, 1.55);
+    cylinder('glow', -4.65, 1.67, 4.98, 0.24, 0.35, 0.26, 12);
+  });
+  piece('living-olive-tree', 'potted-olive-tree.glb', () => planter(-4.76, 5.8, true));
   // Frame around a small canvas-drawn sun and sea abstract.
-  box('bronze', -5.22, 1.73, 2.45, 0.035, 1.11, 1.33);
-  box('travertine', -5.19, 1.73, 2.45, 0.015, 1.02, 1.24);
+  piece('framed-artwork', '', () => {
+    box('bronze', -5.22, 1.73, 2.45, 0.035, 1.11, 1.33);
+    box('travertine', -5.19, 1.73, 2.45, 0.015, 1.02, 1.24);
+  });
 
   // Bedroom: bed axis runs away from the upholstered partition headboard.
-  box('linen', 1.29, 0.79, 4.16, 0.26, 1.12, 2.67);
-  box('oak', 2.61, 0.25, 4.16, 2.55, 0.37, 2.2);
-  box('linen', 2.62, 0.53, 4.16, 2.52, 0.23, 2.18);
-  box('wall', 2.65, 0.69, 4.16, 2.33, 0.13, 2.02);
-  for (const z of [3.57, 4.72]) {
-    box('linen', 1.88, 0.8, z, 0.49, 0.12, 0.72);
+  piece('bed', 'bed.glb', () => {
+    box('linen', 1.29, 0.79, 4.16, 0.26, 1.12, 2.67);
+    box('oak', 2.61, 0.25, 4.16, 2.55, 0.37, 2.2);
+    box('linen', 2.62, 0.53, 4.16, 2.52, 0.23, 2.18);
+    box('wall', 2.65, 0.69, 4.16, 2.33, 0.13, 2.02);
+    for (const z of [3.57, 4.72]) {
+      box('linen', 1.88, 0.8, z, 0.49, 0.12, 0.72);
+    }
+  });
+  for (const [index, z] of [2.53, 5.77].entries()) {
+    piece(`nightstand-${index + 1}`, 'nightstand.glb', () => {
+      box('oak', 1.54, 0.48, z, 0.54, 0.11, 0.42);
+      box('oak', 1.54, 0.24, z, 0.42, 0.4, 0.32);
+    });
+    piece(`table-lamp-${index + 1}`, 'table-lamp.glb', () => lamp(1.53, z, 0.54));
   }
-  for (const z of [2.53, 5.77]) {
-    box('oak', 1.54, 0.48, z, 0.54, 0.11, 0.42);
-    box('oak', 1.54, 0.24, z, 0.42, 0.4, 0.32);
-    lamp(1.53, z, 0.54);
-  }
-  box('oak', 4.47, 0.42, 4.15, 0.56, 0.13, 1.65);
-  legs('oak', 4.47, 4.15, 0.43, 1.45, 0.35, 0.06);
+  piece('bed-bench', 'bed-bench.glb', () => {
+    box('oak', 4.47, 0.42, 4.15, 0.56, 0.13, 1.65);
+    legs('oak', 4.47, 4.15, 0.43, 1.45, 0.35, 0.06);
+  });
   box('oak', 3.75, 1.45, 1.25, 2.85, 2.8, 0.52);
   for (const x of [2.88, 3.75, 4.62]) {
     box('wall', x, 1.45, 1.54, 0.8, 2.64, 0.025);
     box('brass', x + 0.29, 1.43, 1.565, 0.014, 0.18, 0.02);
   }
-  cylinder('linen', 3.24, 0.018, 4.11, 1.19, 1.19, 0.035, 24);
+  piece('bedroom-rug', 'rug.glb', () => {
+    cylinder('linen', 3.24, 0.018, 4.11, 1.19, 1.19, 0.035, 24);
+  });
 
   // Kitchen back run and island.
   box('wall', -1.38, 0.43, -5.94, 6.65, 0.86, 0.61);
@@ -231,41 +316,55 @@ export function buildInterior(): Interior {
   }
   box('wall', 0.1, 0.43, -3.87, 2.55, 0.86, 0.93);
   box('travertine', 0.1, 0.91, -3.87, 2.68, 0.095, 1.04);
-  for (const x of [-0.72, 0.08, 0.88]) {
-    cylinder('oak', x, 0.68, -3.04, 0.23, 0.23, 0.065, 12);
-    cylinder('brass', x, 0.36, -3.04, 0.022, 0.022, 0.61, 8);
-    cylinder('brass', x, 0.04, -3.04, 0.15, 0.15, 0.025, 10);
-    cylinder('brass', x, 2.85, -3.87, 0.018, 0.018, 0.36, 7);
-    cylinder('brass', x, 2.57, -3.87, 0.19, 0.08, 0.2, 12);
-    sphere('glow', x, 2.43, -3.87, 0.085, 0.085, 0.085);
+  for (const [index, x] of [-0.72, 0.08, 0.88].entries()) {
+    piece(`bar-stool-${index + 1}`, 'bar-stool.glb', () => {
+      cylinder('oak', x, 0.68, -3.04, 0.23, 0.23, 0.065, 12);
+      cylinder('brass', x, 0.36, -3.04, 0.022, 0.022, 0.61, 8);
+      cylinder('brass', x, 0.04, -3.04, 0.15, 0.15, 0.025, 10);
+    });
+    piece(`pendant-light-${index + 1}`, 'pendant-light.glb', () => {
+      cylinder('brass', x, 2.85, -3.87, 0.018, 0.018, 0.36, 7);
+      cylinder('brass', x, 2.57, -3.87, 0.19, 0.08, 0.2, 12);
+      sphere('glow', x, 2.43, -3.87, 0.085, 0.085, 0.085);
+    });
   }
   // Dining set, clear of the kitchen camera position.
-  box('oak', -2.35, 0.75, -0.84, 2.22, 0.085, 0.92);
-  legs('oak', -2.35, -0.84, 1.9, 0.7, 0.7, 0.07);
-  for (const x of [-3.07, -2.35, -1.63]) {
-    chair(x, -1.62, 0);
-    chair(x, -0.06, Math.PI);
-  }
-  cylinder('travertine', -2.37, 0.87, -0.84, 0.19, 0.13, 0.15, 12);
-  planter(1.78, -1.3);
+  piece('dining-set', 'dining-set.glb', () => {
+    box('oak', -2.35, 0.75, -0.84, 2.22, 0.085, 0.92);
+    legs('oak', -2.35, -0.84, 1.9, 0.7, 0.7, 0.07);
+    for (const x of [-3.07, -2.35, -1.63]) {
+      chair(x, -1.62, 0);
+      chair(x, -0.06, Math.PI);
+    }
+    cylinder('travertine', -2.37, 0.87, -0.84, 0.19, 0.13, 0.15, 12);
+  });
+  piece('dining-planter', 'terrace-planter.glb', () => planter(1.78, -1.3));
 
   // Terrace balustrade, loungers, café setting and planting.
-  box('linen', -1.58, 0.021, 8.12, 2.14, 0.04, 1.45);
-  for (const x of [-3.9, -2.78]) {
-    box('oak', x, 0.24, 7.78, 0.77, 0.14, 1.75);
-    box('linen', x, 0.34, 7.87, 0.72, 0.09, 1.48);
-    box('oak', x, 0.49, 7.17, 0.77, 0.43, 0.11, -0.3);
-    box('linen', x, 0.53, 7.13, 0.7, 0.36, 0.08, -0.3);
-    legs('oak', x, 7.8, 0.64, 1.56, 0.17, 0.06);
+  piece('terrace-rug', 'rug.glb', () => {
+    box('linen', -1.58, 0.021, 8.12, 2.14, 0.04, 1.45);
+  });
+  for (const [index, x] of [-3.9, -2.78].entries()) {
+    piece(`sun-lounger-${index + 1}`, 'sun-lounger.glb', () => {
+      box('oak', x, 0.24, 7.78, 0.77, 0.14, 1.75);
+      box('linen', x, 0.34, 7.87, 0.72, 0.09, 1.48);
+      box('oak', x, 0.49, 7.17, 0.77, 0.43, 0.11, -0.3);
+      box('linen', x, 0.53, 7.13, 0.7, 0.36, 0.08, -0.3);
+      legs('oak', x, 7.8, 0.64, 1.56, 0.17, 0.06);
+    });
   }
-  cylinder('travertine', 2.6, 0.73, 8.02, 0.42, 0.42, 0.065, 16);
-  cylinder('brass', 2.6, 0.36, 8.02, 0.035, 0.035, 0.69, 8);
-  cylinder('brass', 2.6, 0.025, 8.02, 0.25, 0.25, 0.04, 12);
-  chair(1.7, 8.02, Math.PI / 2, true);
-  chair(3.5, 8.02, -Math.PI / 2, true);
-  planter(-4.78, 8.86, true);
-  planter(0.23, 8.89);
-  planter(4.79, 8.83, true);
+  piece('bistro-set', 'bistro-set.glb', () => {
+    cylinder('travertine', 2.6, 0.73, 8.02, 0.42, 0.42, 0.065, 16);
+    cylinder('brass', 2.6, 0.36, 8.02, 0.035, 0.035, 0.69, 8);
+    cylinder('brass', 2.6, 0.025, 8.02, 0.25, 0.25, 0.04, 12);
+    chair(1.7, 8.02, Math.PI / 2, true);
+    chair(3.5, 8.02, -Math.PI / 2, true);
+  });
+  for (const [index, [x, z, tall]] of ([
+    [-4.78, 8.86, true], [0.23, 8.89, false], [4.79, 8.83, true],
+  ] as const).entries()) {
+    piece(`terrace-planter-${index + 1}`, 'terrace-planter.glb', () => planter(x, z, tall));
+  }
   box('bronze', 0, 0.03, 9.49, 10.6, 0.06, 0.035);
   box('glass', 0, 0.56, 9.5, 10.48, 1.05, 0.012);
   for (const x of [-5.29, 5.29]) {
@@ -280,17 +379,7 @@ export function buildInterior(): Interior {
     }
   }
 
-  for (const [key, pieces] of batches) {
-    const merged = mergeGeometries(pieces, false);
-    for (const piece of pieces) piece.dispose();
-    if (!merged) throw new Error(`Could not merge interior ${key} geometry`);
-    ownedGeometries.push(merged);
-    const mesh = new THREE.Mesh(merged, materials[key]);
-    mesh.name = key;
-    mesh.castShadow = false;
-    mesh.receiveShadow = false;
-    group.add(mesh);
-  }
+  mergeBatch(group, fixedBatches);
 
   // One small browser-generated artwork is the only texture in the scene.
   if (typeof document !== 'undefined') {
@@ -330,13 +419,17 @@ export function buildInterior(): Interior {
       art.rotation.y = Math.PI / 2;
       art.castShadow = false;
       art.receiveShadow = false;
-      group.add(art);
+      const artwork = furniture.find(slot => slot.id === 'framed-artwork');
+      if (artwork) {
+        art.position.sub(artwork.position);
+        artwork.object.add(art);
+      }
     }
   }
 
   const rooms: InteriorRoom[] = [
-    { id: 'living', label: 'Living room', eye: new THREE.Vector3(-0.3, 1.65, -0.8),
-      lookAt: new THREE.Vector3(-3.0, 1.25, 6.4), hotspot: new THREE.Vector3(-2.35, 1.2, 4.45) },
+    { id: 'living', label: 'Living room', eye: new THREE.Vector3(1.4, 1.68, -2.9),
+      lookAt: new THREE.Vector3(-2.6, 1.15, 5.6), hotspot: new THREE.Vector3(-2.35, 1.2, 4.45) },
     { id: 'kitchen', label: 'Kitchen & dining', eye: new THREE.Vector3(-0.95, 1.6, 1.6),
       lookAt: new THREE.Vector3(0.1, 1.03, -5.65), hotspot: new THREE.Vector3(-0.2, 1.2, -3.7) },
     { id: 'bedroom', label: 'Bedroom', eye: new THREE.Vector3(4.7, 1.65, 1.5),
@@ -348,6 +441,8 @@ export function buildInterior(): Interior {
   return {
     group,
     rooms,
+    furniture,
+    materials,
     setEvening(t: number): void {
       materials.glow.emissiveIntensity = 1.7 * THREE.MathUtils.clamp(t, 0, 1);
     },

@@ -2,83 +2,18 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { PLATEAU, heightAt, coastZ, makePoolMaterial } from './env';
 import { Kit, M, type Mats } from './kit';
+import { palmGeometry, oliveGeometry, cypressGeometry, shrubGeometry, colorize } from './foliage';
 
 const Y = PLATEAU;
 
-function colorize(g: THREE.BufferGeometry, color: THREE.ColorRepresentation) {
-  const c = new THREE.Color(color);
-  const n = g.attributes.position.count;
-  const arr = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) arr.set([c.r, c.g, c.b], i * 3);
-  g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
-  return g;
-}
-
-/** Stylised palm: bent tapered trunk + drooping fronds, one geometry with vertex colours. */
-export function palmGeometry() {
-  const parts: THREE.BufferGeometry[] = [];
-  const H = 9;
-  const trunk = new THREE.CylinderGeometry(0.16, 0.3, H, 6, 8, true);
-  const pos = trunk.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < pos.count; i++) {
-    const y = pos.getY(i) + H / 2;
-    const k = y / H;
-    pos.setX(i, pos.getX(i) + k * k * 1.3);
-    pos.setY(i, y);
-  }
-  trunk.computeVertexNormals();
-  parts.push(colorize(trunk, '#8b7058'));
-  const top = new THREE.Vector3(1.3, H, 0);
-  const frondCount = 9;
-  for (let f = 0; f < frondCount; f++) {
-    const a = (f / frondCount) * Math.PI * 2 + (f % 2) * 0.2;
-    const len = 3.6 + (f % 3) * 0.4;
-    const seg = 6;
-    const verts: number[] = [];
-    const idx: number[] = [];
-    for (let s = 0; s <= seg; s++) {
-      const t = s / seg;
-      const r = t * len;
-      const droop = -t * t * 2.0 + t * 0.6;
-      const w = Math.sin(t * Math.PI) * 0.55 + 0.05;
-      const cx = Math.cos(a) * r, cz = Math.sin(a) * r;
-      const px = -Math.sin(a) * w, pz = Math.cos(a) * w;
-      verts.push(cx - px, droop - 0.12 * w, cz - pz, cx, droop + 0.12, cz, cx + px, droop - 0.12 * w, cz + pz);
-      if (s < seg) {
-        const o = s * 3;
-        idx.push(o, o + 3, o + 1, o + 1, o + 3, o + 4, o + 1, o + 4, o + 2, o + 2, o + 4, o + 5);
-      }
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(new Array((verts.length / 3) * 2).fill(0), 2));
-    g.setIndex(idx);
-    g.translate(top.x, top.y, top.z);
-    g.computeVertexNormals();
-    parts.push(colorize(g, f % 2 ? '#5f7a3c' : '#6f8a44'));
-  }
-  const nut = new THREE.IcosahedronGeometry(0.45, 0);
-  nut.translate(top.x, top.y - 0.2, top.z);
-  parts.push(colorize(nut, '#6b5a3a'));
-  return mergeGeometries(parts.map(ensureIndexed))!;
-}
-
-function ensureIndexed(g: THREE.BufferGeometry) {
-  if (g.index) return g;
-  const n = g.attributes.position.count;
-  g.setIndex(Array.from({ length: n }, (_, i) => i));
-  return g;
-}
-
-export function oliveGeometry() {
-  const trunk = colorize(new THREE.CylinderGeometry(0.14, 0.24, 2.0, 5).translate(0, 1, 0), '#7a6650');
-  const c1 = colorize(new THREE.IcosahedronGeometry(1.6, 0).scale(1.2, 0.8, 1.1).translate(0, 2.6, 0), '#8a9466');
-  const c2 = colorize(new THREE.IcosahedronGeometry(1.1, 0).scale(1.1, 0.8, 1).translate(0.9, 3.1, 0.3), '#97a173');
-  return mergeGeometries([trunk, c1, c2].map(ensureIndexed))!;
-}
+/** Where a replaceable prop sits: ground-contact centre, facing (rotY) and uniform scale. */
+export type Slot = THREE.Matrix4;
+const slot = (x: number, y: number, z: number, rotY = 0, s = 1) =>
+  new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rotY), new THREE.Vector3(s, s, s));
 
 export interface SiteResult {
   group: THREE.Group;
+  slots: Record<'loungers' | 'parasols' | 'olives' | 'cars' | 'cypress', Slot[]>;
   poolCentre: THREE.Vector3;
   gymCentre: THREE.Vector3;
   parkingCentre: THREE.Vector3;
@@ -120,15 +55,26 @@ export function buildSite(mats: Mats, lowEnd: boolean): SiteResult {
   const loungerSpots: [number, number, number][] = [];
   for (let i = 0; i < 8; i++) loungerSpots.push([poolC.x - 18 + i * 1.6 + (i > 3 ? 4.6 : 0), poolC.z + 7.2, 0]);
   for (let i = 0; i < 6; i++) loungerSpots.push([poolC.x - 6 + i * 2.2, poolC.z - 7.3, Math.PI]);
-  for (const [x, z, r] of loungerSpots) {
-    kit.box('white', I, 0.7, 0.3, 1.9, x, Y + 0.5, z, r);
-    kit.box('white', I, 0.7, 0.7, 0.12, x, Y + 0.75, z + (r ? 0.9 : -0.9) * 1, r, r ? 0.5 : -0.5);
-  }
+  const loungerKit = new Kit();
+  const parasolKit = new Kit();
+  const loungerSlots: Slot[] = [];
+  const parasolSlots: Slot[] = [];
+  // procedural lounger: length along local z, backrest at -z (head end); GLB front (+z) = feet end
+  const addLounger = (x: number, y: number, z: number, r: number) => {
+    const P = slot(x, y, z, r);
+    loungerKit.box('white', P, 0.7, 0.3, 1.9, 0, 0.35, 0);
+    loungerKit.box('white', P, 0.7, 0.7, 0.12, 0, 0.6, -0.9, 0, -0.5);
+    loungerSlots.push(P);
+  };
   const parasol = new THREE.ConeGeometry(1.8, 0.7, 10, 1, true);
-  for (const [x, z] of [[-15.5, 28], [-10, 28], [9, 28], [14.5, 28], [-1, 12.5]] as const) {
-    kit.box('dark', I, 0.07, 2.6, 0.07, x, Y + 1.6, z);
-    kit.shape('canvas', I, parasol, x, Y + 3.0, z);
-  }
+  const addParasol = (x: number, y: number, z: number, s = 1) => {
+    const P = slot(x, y, z, 0, s);
+    parasolKit.box('dark', P, 0.07, 2.6, 0.07, 0, 1.3, 0);
+    parasolKit.shape('canvas', P, parasol, 0, 2.75, 0);
+    parasolSlots.push(P);
+  };
+  for (const [x, z, r] of loungerSpots) addLounger(x, Y + 0.15, z, r);
+  for (const [x, z] of [[-15.5, 28], [-10, 28], [9, 28], [14.5, 28], [-1, 12.5]] as const) addParasol(x, Y + 0.3, z);
   // pool bar/cabana
   kit.box('render', I, 7, 3, 4, 19, Y + 1.8, 14);
   kit.box('wood', I, 8, 0.25, 5, 19, Y + 3.4, 14);
@@ -166,10 +112,9 @@ export function buildSite(mats: Mats, lowEnd: boolean): SiteResult {
     const x = -110 + i * 16 + (i % 3) * 2;
     const z = coastZ(x) - 26 - (i % 2) * 6;
     const y = heightAt(x, z);
-    kit.box('dark', I, 0.06, 2.4, 0.06, x, y + 1.2, z);
-    kit.shape('canvas', I, parasol, x, y + 2.5, z, 0.9, 0.9, 0.9);
-    kit.box('white', I, 0.7, 0.25, 1.9, x - 1, y + 0.3, z + 1.2);
-    kit.box('white', I, 0.7, 0.25, 1.9, x + 1, y + 0.3, z + 1.2);
+    addParasol(x, y, z, 0.9);
+    addLounger(x - 1, y, z + 1.2, Math.PI);
+    addLounger(x + 1, y, z + 1.2, Math.PI);
   }
   // beach gate & steps
   kit.box('render', I, 8, 2.2, 0.6, 0, Y + 1.1, 64);
@@ -179,10 +124,16 @@ export function buildSite(mats: Mats, lowEnd: boolean): SiteResult {
     cast: ['render', 'white', 'canvas', 'wood', 'solar', 'dark'],
     receive: ['path', 'lawn', 'deck', 'stone', 'asphalt', 'render', 'white'],
   });
+  merged.name = 'site-kit';
   group.add(merged);
+  const loungers = loungerKit.build(mats as unknown as Record<string, THREE.Material>, { cast: ['white'], receive: ['white'] });
+  loungers.name = 'loungers';
+  const parasols = parasolKit.build(mats as unknown as Record<string, THREE.Material>, { cast: ['canvas', 'dark'] });
+  parasols.name = 'parasols';
+  group.add(loungers, parasols);
 
   // ---------------- Instanced vegetation & cars ----------------
-  const vegMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, side: THREE.DoubleSide });
+  const vegMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, side: THREE.DoubleSide });
   const palmSpots: [number, number][] = [];
   for (let i = 0; i < 11; i++) palmSpots.push([-80 + i * 16, 60]);
   for (const x of [-28, -22, 22, 28]) palmSpots.push([x, 24]);
@@ -210,34 +161,62 @@ export function buildSite(mats: Mats, lowEnd: boolean): SiteResult {
   }
   for (let i = 0; i < 8; i++) oliveSpots.push([-70 + ((i * 41) % 40), -36 - ((i * 13) % 12)]);
   const olives = new THREE.InstancedMesh(oliveGeometry(), vegMat, oliveSpots.length);
+  const oliveSlots: Slot[] = [];
   oliveSpots.forEach(([x, z], i) => {
     const s = 0.8 + ((i * 17) % 10) / 22;
-    olives.setMatrixAt(i, new THREE.Matrix4().compose(new THREE.Vector3(x, Y + 0.15, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), i), new THREE.Vector3(s, s, s)));
+    const m = slot(x, Y + 0.15, z, i, s);
+    olives.setMatrixAt(i, m);
+    oliveSlots.push(m);
   });
   olives.castShadow = true;
+  olives.name = 'olives';
   group.add(olives);
 
-  // shrubs: lavender, rosemary, bougainvillea
-  const shrubGeo = new THREE.IcosahedronGeometry(0.7, 0);
-  const shrubMat = new THREE.MeshStandardMaterial({ roughness: 0.9, flatShading: true });
-  const shrubCount = lowEnd ? 160 : 320;
-  const shrubs = new THREE.InstancedMesh(shrubGeo, shrubMat, shrubCount);
-  const palette = ['#8f7bb8', '#9a86c2', '#6f8045', '#7f8f50', '#c9558d', '#7a8a4c'].map((c) => new THREE.Color(c));
+  // Italian cypress rows along the entrance drive and the north boundary
+  const cypGeo = cypressGeometry();
+  const cypSpots: [number, number][] = [];
+  for (let i = 0; i < 12; i++) cypSpots.push([-84 + i * 5.5, -60]);
+  for (let i = 0; i < 9; i++) cypSpots.push([48 + i * 4.5, -60]);
+  for (let i = 0; i < 6; i++) cypSpots.push([-42, -30 - i * 5]);
+  const cypress = new THREE.InstancedMesh(cypGeo, vegMat, cypSpots.length);
+  const cypSlots: Slot[] = [];
+  cypSpots.forEach(([x, z], i) => {
+    const m = slot(x, Y + 0.1, z, i * 1.3, 0.85 + ((i * 7) % 5) / 14);
+    cypress.setMatrixAt(i, m);
+    cypSlots.push(m);
+  });
+  cypress.castShadow = true;
+  cypress.name = 'cypress';
+  group.add(cypress);
+
+  // shrubs: clipped evergreens, lavender and rosemary drifts, bougainvillea against the walls
+  const kinds = ['green', 'lavender', 'rosemary', 'bougain'] as const;
+  const shrubCount = lowEnd ? 160 : 340;
+  const spots: Record<(typeof kinds)[number], THREE.Matrix4[]> = { green: [], lavender: [], rosemary: [], bougain: [] };
   for (let i = 0; i < shrubCount; i++) {
     const h1 = Math.sin(i * 12.9898) * 43758.5453;
     const h2 = Math.sin(i * 78.233) * 12543.123;
     const r1 = h1 - Math.floor(h1), r2 = h2 - Math.floor(h2);
-    let x: number, z: number;
-    if (i % 3 === 0) { x = -84 + r1 * 168; z = 60 + (r2 - 0.5) * 4; } // hedge along the promenade
-    else if (i % 3 === 1) { x = (r1 < 0.5 ? -1 : 1) * (24 + r1 * 120 % 56); z = 26 + r2 * 32; }
-    else { x = -84 + r1 * 168; z = -62 + r2 * 4; }
-    const s = 0.6 + r2 * 0.7;
-    if (x > 24 && x < 50 && z > 26 && z < 46) { shrubs.setMatrixAt(i, new THREE.Matrix4().makeScale(0, 0, 0)); continue; }
-    shrubs.setMatrixAt(i, new THREE.Matrix4().compose(new THREE.Vector3(x, Y + 0.4 * s, z), new THREE.Quaternion(), new THREE.Vector3(s, s * 0.8, s)));
-    shrubs.setColorAt(i, palette[Math.floor(r1 * 97) % palette.length]);
+    let x: number, z: number, kind: (typeof kinds)[number];
+    if (i % 4 === 0) { x = -84 + r1 * 168; z = 61.2; kind = r2 < 0.35 ? 'bougain' : 'green'; } // hedge + climbers on the sea wall
+    else if (i % 4 === 1) { x = (r1 < 0.5 ? -1 : 1) * (24 + ((r1 * 120) % 56)); z = 25 + r2 * 16; kind = r2 < 0.5 ? 'lavender' : 'rosemary'; }
+    else if (i % 4 === 2) { x = (r2 < 0.5 ? -1 : 1) * (42 + r1 * 40); z = 49 + r2 * 9; kind = r1 < 0.5 ? 'lavender' : 'green'; }
+    else { x = -84 + r1 * 168; z = -61.5; kind = r2 < 0.25 ? 'bougain' : 'green'; }
+    if (x > 24 && x < 50 && z > 26 && z < 46) continue; // gym pavilion
+    if (Math.abs(x) < 3 && z > 20) continue; // keep the central path clear
+    const s = 0.7 + r2 * 0.7;
+    spots[kind].push(new THREE.Matrix4().compose(new THREE.Vector3(x, Y + 0.12, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), r1 * 6.28), new THREE.Vector3(s, s * (0.85 + r1 * 0.3), s)));
   }
-  shrubs.castShadow = !lowEnd;
-  group.add(shrubs);
+  const shrubMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
+  for (const kind of kinds) {
+    if (!spots[kind].length) continue;
+    const im = new THREE.InstancedMesh(shrubGeometry(kind), shrubMat, spots[kind].length);
+    spots[kind].forEach((m, i) => im.setMatrixAt(i, m));
+    im.castShadow = !lowEnd;
+    im.receiveShadow = true;
+    im.name = 'shrubs-' + kind;
+    group.add(im);
+  }
 
   // cars under the canopies
   const carGeo = mergeGeometries([
@@ -248,15 +227,19 @@ export function buildSite(mats: Mats, lowEnd: boolean): SiteResult {
   const cars = new THREE.InstancedMesh(carGeo, carMat, 16);
   const carCols = ['#e9e6df', '#2b2f33', '#8c99a3', '#5b6e7a', '#b8a58c', '#ffffff', '#3b4a5a', '#a33f2f'];
   let ci = 0;
+  const carSlots: Slot[] = [];
   for (let row = 0; row < 2; row++)
     for (let k = 0; k < 8; k++) {
       if ((k + row) % 3 === 2) continue;
-      cars.setMatrixAt(ci, new THREE.Matrix4().makeTranslation(parkC.x - 32 + k * 9, Y + 0.12, parkC.z + (row ? 5.5 : -5)));
+      const cm = slot(parkC.x - 32 + k * 9, Y + 0.12, parkC.z + (row ? 5.5 : -5), row ? Math.PI : 0);
+      cars.setMatrixAt(ci, cm);
+      carSlots.push(cm);
       cars.setColorAt(ci, new THREE.Color(carCols[(k + row * 3) % carCols.length]));
       ci++;
     }
   cars.count = ci;
   cars.castShadow = true;
+  cars.name = 'cars';
   group.add(cars);
 
   return {
@@ -266,5 +249,6 @@ export function buildSite(mats: Mats, lowEnd: boolean): SiteResult {
     parkingCentre: parkC,
     gardenCentre: new THREE.Vector3(-48, Y, 40),
     palmSlots,
+    slots: { loungers: loungerSlots, parasols: parasolSlots, olives: oliveSlots, cars: carSlots, cypress: cypSlots },
   };
 }

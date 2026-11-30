@@ -1,30 +1,37 @@
 import * as THREE from 'three';
 import { gsap } from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
+import Lenis from 'lenis';
 import type { AppHooks, WorldApi } from '../main';
-import { UNITS, SHOW_UNIT_ID, STATUS_LABEL, fmtPrice } from '../data/units';
-import {
-  PRESETS, clonePreset, lerpPreset, skyUniforms, waterUniforms,
-  buildTerrain, makeSkyMaterial, makeWaterMaterial, PLATEAU,
-} from './env';
+import { UNITS, SHOW_UNIT_ID, STATUS_LABEL, fmtPrice, PLINTH, FLOOR_H } from '../data/units';
+import { PRESETS, clonePreset, lerpPreset, waterUniforms, skyUniforms, buildTerrain, makeSea, makeSky, PLATEAU } from './env';
 import { makeMaterials, nextFrame } from './kit';
 import { buildBuildings, STATUS_COLOR } from './buildings';
 import { buildSite } from './site';
 import { buildRegion } from './region';
 import { buildInterior, type RoomId } from './interior';
-import { loadGlbSlots } from './glb';
+import { loadProps, availableModels, type PropSpec } from './glb';
+import { TextureBank, triplanar, terrainTextures } from './textures';
+import { makeMaterial } from './materials';
 
 gsap.registerPlugin(ScrollTrigger);
 
 type V3 = THREE.Vector3;
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 interface Pose { p: V3; t: V3; fit?: number; off?: [number, number]; offM?: [number, number] }
+
+/* Motion language: slow, weighty, cinematic. */
+const EASE_FLY = 'power3.inOut';
+const DUR_FLY = 2.8;
+const SCRUB = 2.2; // seconds the camera takes to catch up with the scroll position
 
 export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
   const params = new URLSearchParams(location.search);
   const shot = params.get('shot');
   const stage = document.getElementById('stage')!;
   const labelsEl = document.getElementById('labels')!;
+  const finePointer = matchMedia('(pointer: fine)').matches;
 
   /* ------------------------------ Device tier ------------------------------ */
   const nav = navigator as Navigator & { deviceMemory?: number };
@@ -46,95 +53,193 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.shadowMap.enabled = !lowEnd;
   renderer.shadowMap.type = THREE.PCFShadowMap;
-  renderer.shadowMap.autoUpdate = false; // static scene: shadows are re-baked only when the light changes
+  renderer.shadowMap.autoUpdate = false; // shadows are re-baked only when the light moves
   const canvas = renderer.domElement;
   canvas.setAttribute('aria-hidden', 'true');
   stage.insertBefore(canvas, labelsEl);
 
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.5, 16000);
-  scene.fog = new THREE.FogExp2(0xe7b392, 0.000105);
+  // a bounded world: the bay, the hillside and the mountains; fog carries it to the horizon
+  const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.5, 6000);
+  scene.fog = new THREE.FogExp2(0xe7b392, 0.00042);
 
   const progress = (p: number) => hooks.onProgress(p);
-  progress(0.1);
+  progress(0.08);
 
-  /* ------------------------------ Lights & sky ------------------------------ */
+  /* ------------------------------ Lights, physical sky, sea ------------------------------ */
   const hemi = new THREE.HemisphereLight(0xffffff, 0x888888, 1);
   const sun = new THREE.DirectionalLight(0xffffff, 2);
   sun.castShadow = !lowEnd;
-  sun.shadow.mapSize.set(tier === 'high' ? 2048 : 1024, tier === 'high' ? 2048 : 1024);
+  const sm = tier === 'high' ? 4096 : 2048;
+  sun.shadow.mapSize.set(sm, sm);
   const sc = sun.shadow.camera;
-  sc.left = -125; sc.right = 125; sc.top = 125; sc.bottom = -125; sc.near = 10; sc.far = 1100;
-  sun.shadow.bias = -0.0004;
-  sun.shadow.normalBias = 0.06;
+  sc.left = -120; sc.right = 120; sc.top = 120; sc.bottom = -120; sc.near = 10; sc.far = 1100;
+  sun.shadow.bias = -0.0003;
+  sun.shadow.normalBias = 0.05;
+  sun.shadow.radius = 3;
   sun.target.position.set(0, PLATEAU, 0);
   scene.add(hemi, sun, sun.target);
 
-  const skyMat = makeSkyMaterial();
-  const sky = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 16), skyMat);
-  sky.frustumCulled = false;
-  sky.renderOrder = -1;
+  const sky = makeSky();
   scene.add(sky);
   const envScene = new THREE.Scene();
-  envScene.add(new THREE.Mesh(new THREE.SphereGeometry(10, 32, 16), skyMat));
+  const envSky = new THREE.Mesh(new THREE.SphereGeometry(10, 32, 16), sky.material);
+  envScene.add(envSky);
   const pmrem = new THREE.PMREMGenerator(renderer);
   let envRT: THREE.WebGLRenderTarget | null = null;
+  let lastBake = 0;
   const bakeEnv = () => {
-    const next = pmrem.fromScene(envScene, 0, 0.1, 100);
+    lastBake = performance.now();
+    const next = pmrem.fromScene(envScene, 0, 0.1, 200);
     scene.environment = next.texture;
     envRT?.dispose();
     envRT = next;
   };
 
-  const water = new THREE.Mesh(new THREE.PlaneGeometry(40000, 40000).rotateX(-Math.PI / 2), makeWaterMaterial());
+  const texLoader = new THREE.TextureLoader();
+  const seaNormal = texLoader.load(import.meta.env.BASE_URL + 'textures/water_nor_512.webp');
+  const water = new THREE.Mesh(new THREE.PlaneGeometry(40000, 40000).rotateX(-Math.PI / 2), makeSea(seaNormal));
   water.position.set(700, 0, 0);
   water.name = 'sea';
   scene.add(water);
   await nextFrame();
 
   /* ------------------------------ Lighting state ------------------------------ */
+  // The sunset sun sinks a little as the visitor scrolls through the story.
+  const sunsetBase = PRESETS.sunset.sunDir.clone();
+  const sunsetAz = Math.atan2(sunsetBase.z, sunsetBase.x);
+  const sunsetAt = (prog: number) => {
+    const el = THREE.MathUtils.degToRad(THREE.MathUtils.lerp(17, 7, prog));
+    return v(Math.cos(el) * Math.cos(sunsetAz), Math.sin(el), Math.cos(el) * Math.sin(sunsetAz));
+  };
+  // calibration of the physical sky against the scene lights (overridable via ?env=,exp=,sun=,hemi= for tuning)
+  const ENV = { env: +(params.get('env') ?? 1), exposure: +(params.get('exp') ?? 1), sun: +(params.get('sun') ?? 1), hemi: +(params.get('hemi') ?? 1) };
   const cur = clonePreset(PRESETS.sunset);
-  const light = { t: 1 };
+  const light = { t: 1, scrub: 0 };
   let mode: 'day' | 'sunset' = (params.get('mode') as 'day' | 'sunset') || 'sunset';
   light.t = mode === 'sunset' ? 1 : 0;
   let interiorEvening: (t: number) => void = () => {};
-  const applyLight = () => {
+  const lampGlowFns: (() => void)[] = [];
+  const evening = { value: 0 };
+  const glassGlow = { value: 0 };
+  let lastShadow = 0;
+  const applyLight = (force = false) => {
+    PRESETS.sunset.sunDir.copy(sunsetAt(light.scrub));
     lerpPreset(cur, PRESETS.day, PRESETS.sunset, light.t);
     sun.position.copy(cur.sunDir).multiplyScalar(600).add(sun.target.position);
     sun.color.copy(cur.sun);
-    sun.intensity = cur.sunI;
+    sun.intensity = cur.sunI * ENV.sun;
     hemi.color.copy(cur.hemiSky);
     hemi.groundColor.copy(cur.hemiGround);
-    hemi.intensity = cur.hemiI;
+    hemi.intensity = cur.hemiI * ENV.hemi;
     skyUniforms.uTop.value.copy(cur.skyTop);
     skyUniforms.uHorizon.value.copy(cur.skyHorizon);
     skyUniforms.uSunDir.value.copy(cur.sunDir);
     skyUniforms.uSun.value.copy(cur.sun);
     skyUniforms.uGlow.value = cur.glow;
+    skyUniforms.uCloud.value = 0.35 + 0.3 * light.t;
     waterUniforms.uDeep.value.copy(cur.deep);
     waterUniforms.uShallow.value.copy(cur.shallow);
     waterUniforms.uSky.value.copy(cur.skyHorizon).lerp(cur.skyTop, 0.45);
     waterUniforms.uSunDir.value.copy(cur.sunDir);
     waterUniforms.uSun.value.copy(cur.sun);
     (scene.fog as THREE.FogExp2).color.copy(cur.fog);
-    renderer.toneMappingExposure = cur.exposure;
+    renderer.toneMappingExposure = cur.exposure * ENV.exposure;
+    scene.environmentIntensity = ENV.env * (1 + 0.3 * light.t);
+    glassGlow.value = Math.pow(light.t, 2) * (0.6 + light.scrub * 0.9);
     interiorEvening(light.t);
-    renderer.shadowMap.needsUpdate = true;
+    evening.value = Math.pow(light.t, 1.5) * 2.2;
+    lampGlowFns.forEach((f) => f());
+    const now = performance.now();
+    if (force || now - lastShadow > 120) { renderer.shadowMap.needsUpdate = true; lastShadow = now; }
   };
-  applyLight();
+  applyLight(true);
   bakeEnv();
-  progress(0.25);
+  progress(0.2);
+
+  /* ------------------------------ Materials with real textures ------------------------------ */
+  const bank = new TextureBank(tier === 'high', Math.min(8, renderer.capabilities.getMaxAnisotropy()));
+  const mats = makeMaterials();
+  triplanar(mats.render, bank.get('stucco'), { scale: 1 / 2.4, mode: 'color', strength: 0.9, normal: 0.55 });
+  triplanar(mats.stone, bank.get('paving'), { scale: 1 / 1.6, mode: 'color', strength: 0.8, normal: 0.7 });
+  triplanar(mats.path, bank.get('paving'), { scale: 1 / 2.2, mode: 'color', strength: 0.85, normal: 0.7 });
+  triplanar(mats.deck, bank.get('deck'), { scale: 1 / 2.0, mode: 'detail', strength: 0.9, normal: 0.8 });
+  triplanar(mats.terra, bank.get('clay'), { scale: 1 / 2.0, mode: 'detail', strength: 0.8, normal: 0.6 });
+  triplanar(mats.wood, bank.get('oak'), { scale: 1 / 1.4, mode: 'detail', strength: 0.9 });
+  triplanar(mats.lawn, bank.get('grass'), { scale: 1 / 2.2, mode: 'detail', strength: 0.95, normal: 0.9 });
+  triplanar(mats.asphalt, bank.get('asphalt'), { scale: 1 / 9, mode: 'detail', strength: 0.8 });
+  triplanar(mats.roof, bank.get('paving'), { scale: 1 / 3, mode: 'detail', strength: 0.6 });
+  triplanar(mats.canvas, bank.get('linen'), { scale: 1 / 0.9, mode: 'detail', strength: 0.7, normal: 0.6 });
+  triplanar(mats.white, bank.get('stucco'), { scale: 1 / 1.2, mode: 'detail', strength: 0.35 });
+  // residential glazing: clear, slightly blue-neutral, reflective at grazing angles (not polished metal)
+  mats.glass.roughness = 0.07;
+  mats.glass.metalness = 0.12;
+  mats.glass.color.set('#43606b');
+  mats.glass.envMapIntensity = 1.5;
 
   /* ------------------------------ Geometry ------------------------------ */
-  const mats = makeMaterials();
-  scene.add(buildTerrain(lowEnd));
+  const terrain = buildTerrain(lowEnd);
+  terrainTextures(terrain.material as THREE.MeshStandardMaterial, bank.get('hills'), bank.get('sand'));
+  scene.add(terrain);
   await nextFrame();
   const B = buildBuildings(mats);
   scene.add(B.group);
+  // unit glazing: reflective glass that glows warm from inside as the evening comes on
+  const unitGlass = mats.glass.clone();
+  unitGlass.customProgramCacheKey = () => 'unit-glass';
+  unitGlass.onBeforeCompile = (s) => {
+    s.uniforms.uGlow = glassGlow;
+    s.fragmentShader = s.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uGlow;')
+      .replace('#include <color_fragment>', '')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n#ifdef USE_INSTANCING_COLOR\ntotalEmissiveRadiance += vColor * uGlow;\n#endif');
+  };
+  B.glazing.material = unitGlass;
+  const warm = new THREE.Color('#ffb36a');
+  UNITS.forEach((_u, i) => {
+    const r = Math.abs(Math.sin(i * 91.7 + 3.1));
+    B.glazing.setColorAt(i, r > 0.55 ? warm.clone().multiplyScalar(0.5 + r * 0.9) : new THREE.Color(0, 0, 0));
+  });
+  B.glazing.instanceColor!.needsUpdate = true;
+  // unit overlay rises floor by floor as the visitor scrolls into the picker
+  const reveal = { value: 0 };
+  const overlayMat = B.overlay.material as THREE.MeshBasicMaterial;
+  overlayMat.onBeforeCompile = (s) => {
+    s.uniforms.uRevealY = reveal;
+    s.vertexShader = s.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying float vOvY;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvOvY = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).y;');
+    s.fragmentShader = s.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vOvY;\nuniform float uRevealY;')
+      .replace('#include <alphatest_fragment>', '#include <alphatest_fragment>\nif (vOvY > uRevealY) discard;');
+  };
   progress(0.4);
   await nextFrame();
   const site = buildSite(mats, lowEnd);
   scene.add(site.group);
+  // gentle wind in the palms, olives and cypresses
+  const palmsObj = site.group.getObjectByName('palms') as THREE.InstancedMesh;
+  const vegMat = palmsObj.material as THREE.MeshStandardMaterial;
+  vegMat.customProgramCacheKey = () => 'veg-wind';
+  vegMat.onBeforeCompile = (s) => {
+    s.uniforms.uTime = waterUniforms.uTime;
+    s.vertexShader = s.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uTime;')
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        #ifdef USE_INSTANCING
+          vec3 ip = instanceMatrix[3].xyz;
+        #else
+          vec3 ip = vec3(0.0);
+        #endif
+        float hh = max(position.y, 0.0);
+        float bend = hh * hh * 0.0028;
+        float gust = 0.6 + 0.4 * sin(uTime * 0.35 + ip.x * 0.01);
+        transformed.x += (sin(uTime * 1.25 + ip.x * 0.31 + ip.z * 0.17) * bend + sin(uTime * 3.4 + ip.z) * bend * 0.22) * gust;
+        transformed.z += cos(uTime * 1.05 + ip.z * 0.27) * bend * 0.55 * gust;`,
+      );
+  };
   progress(0.55);
   await nextFrame();
   const region = buildRegion(mats, lowEnd);
@@ -148,9 +253,95 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
   interior.group.position.y += 0.02;
   interior.group.updateMatrixWorld(true);
   scene.add(interior.group);
+  const im = interior.materials;
+  triplanar(im.wall, bank.get('stucco'), { scale: 1 / 1.6, mode: 'detail', strength: 0.35, normal: 0.25 });
+  triplanar(im.oak, bank.get('floor'), { scale: 1 / 1.5, mode: 'color', strength: 0.85, normal: 0.5 });
+  triplanar(im.travertine, bank.get('marble'), { scale: 1 / 1.1, mode: 'color', strength: 0.75 });
+  triplanar(im.linen, bank.get('linen'), { scale: 1 / 0.45, mode: 'detail', strength: 0.75, normal: 0.7 });
+  triplanar(im.terracotta, bank.get('clay'), { scale: 1 / 0.8, mode: 'detail', strength: 0.7, normal: 0.5 });
+  triplanar(im.charcoal, bank.get('linen'), { scale: 1 / 0.45, mode: 'detail', strength: 0.6, normal: 0.6 });
+  // the interior is shadowed by the building: let the sky bounce light it like a real room
+  Object.values(im).forEach((m) => { m.envMapIntensity = 1.7; });
   interiorEvening = (t) => interior.setEvening(t);
   interior.setEvening(light.t);
   progress(0.75);
+
+  /* ------------------------------ Detailed buildings + site from Blender (AO baked) ------------------------------ */
+  // Modelled and baked by blender/build_scene.py. Each object carries its own ambient-occlusion map;
+  // materials are rebuilt here from the shared textured library so day/sunset lighting stays real-time.
+  await loadDevelopment();
+  async function loadDevelopment() {
+    try {
+      const [{ GLTFLoader }, { MeshoptDecoder }] = await Promise.all([
+        import('three/examples/jsm/loaders/GLTFLoader.js'),
+        import('three/examples/jsm/libs/meshopt_decoder.module.js'),
+      ]);
+      const loader = new GLTFLoader();
+      loader.setMeshoptDecoder(MeshoptDecoder);
+      const base = import.meta.env.BASE_URL + 'scene/';
+      const gltf = await loader.loadAsync(base + 'development.glb');
+      const aoRes = tier === 'high' ? '2k' : '1k';
+      const aoCache = new Map<string, THREE.Texture>();
+      const ao = (obj: string) => {
+        let t = aoCache.get(obj);
+        if (!t) {
+          t = texLoader.load(`${base}ao_${obj}_${aoRes}.webp`);
+          t.flipY = params.get('flip') === '1'; // glTF UV convention: no flip
+          t.channel = 0;
+          aoCache.set(obj, t);
+        }
+        return t;
+      };
+      // realistic PBR recipes (macro variation, weathering, roughness variation): src/scene/materials.ts
+      const make = (key: string) => makeMaterial(key, bank, tier);
+      const lamps: THREE.MeshStandardMaterial[] = [];
+      gltf.scene.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const src = mesh.material as THREE.Material;
+        const key = src.name.split('__')[0];
+        // the AO map belongs to the baked object (node name), not to the material
+        let owner: THREE.Object3D | null = mesh;
+        while (owner && !/^(bld_[A-C]|site)$/.test(owner.name)) owner = owner.parent;
+        const obj = owner?.name ?? src.name.split('__')[1] ?? 'site';
+        const m = make(key);
+        if (!m.transparent && params.get('ao') !== '0') {
+          m.aoMap = ao(obj);
+          m.aoMapIntensity = obj === 'site' ? 0.5 : 0.45; // subtle contact shading, not a dirt pass
+        }
+        if (m.userData.lamp) lamps.push(m);
+        mesh.material = m;
+        const shadowy = !['glassRail', 'glassClear', 'lamp', 'line'].includes(key);
+        mesh.castShadow = shadowy && !lowEnd;
+        mesh.receiveShadow = !m.transparent;
+      });
+      scene.add(gltf.scene);
+      B.group.getObjectByName('building-kit')!.visible = false;
+      site.group.getObjectByName('site-kit')!.visible = false;
+      const lampGlow = () => lamps.forEach((m) => (m.emissiveIntensity = evening.value));
+      lampGlowFns.push(lampGlow);
+    } catch (err) {
+      console.warn('[scene] detailed GLB failed, keeping procedural buildings', err);
+    }
+  }
+
+  /* ------------------------------ Post-processing (high tier) ------------------------------ */
+  type Composer = { render: () => void; setSize: (w: number, h: number) => void; setPixelRatio: (r: number) => void };
+  let composer: Composer | null = null;
+  if (tier === 'high') {
+    const [{ EffectComposer }, { RenderPass }, { UnrealBloomPass }, { OutputPass }] = await Promise.all([
+      import('three/examples/jsm/postprocessing/EffectComposer.js'),
+      import('three/examples/jsm/postprocessing/RenderPass.js'),
+      import('three/examples/jsm/postprocessing/UnrealBloomPass.js'),
+      import('three/examples/jsm/postprocessing/OutputPass.js'),
+    ]);
+    const rt = new THREE.WebGLRenderTarget(innerWidth * dpr, innerHeight * dpr, { type: THREE.HalfFloatType, samples: 4 });
+    const c = new EffectComposer(renderer, rt);
+    c.addPass(new RenderPass(scene, camera));
+    c.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), 0.14, 0.45, 3.2));
+    c.addPass(new OutputPass());
+    composer = c;
+  }
 
   /* ------------------------------ Camera poses ------------------------------ */
   const slotOf = (id: string) => B.slots.find((s) => s.unit.id === id)!;
@@ -159,8 +350,8 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
   const regSlot = slotOf('B-3.2');
   const regEye = regSlot.facade.clone().addScaledVector(regSlot.normal, 1.0).add(v(0, 0.1, 0));
   const poses: Record<string, Pose> = {
-    hero: { p: v(160, 50, 15), t: v(-70, 6, 95), off: [0, 0], offM: [0.1, 0] },
-    location: { p: v(1250, 4400, 1300), t: v(1200, 0, -520), fit: 7000, off: [0.16, 0], offM: [0, -0.16] },
+    hero: { p: v(118, 30, 152), t: v(-24, 15, -6), off: [0, 0], offM: [0.08, 0] },
+    location: { p: v(-120, 70, 265), t: v(15, 32, -150), off: [0.14, 0], offM: [0, -0.14] },
     homes: { p: v(-8, 42, 158), t: v(0, 12, -2), fit: 160, off: [-0.17, 0], offM: [0, -0.3] },
     inside: { p: showFront.clone().addScaledVector(n, 24).add(v(-6, 3.5, 0)), t: showFront.clone().add(v(0, -0.4, 0)), off: [0.15, 0], offM: [0, -0.2] },
     pool: { p: v(-36, 20, 60), t: v(2, 6, 17), off: [0.14, 0], offM: [0, -0.18] },
@@ -184,15 +375,23 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
     return out;
   };
 
-  /* ------------------------------ Scroll-driven camera (GSAP + ScrollTrigger) ------------------------------ */
+  /* ------------------------------ Scroll-driven camera (Lenis + GSAP ScrollTrigger) ------------------------------ */
+  let lenis: Lenis | null = null;
+  if (!shot) {
+    lenis = new Lenis({ lerp: 0.075, wheelMultiplier: 0.8, touchMultiplier: 1.2, anchors: { duration: 2.6, offset: 0 }, prevent: (node) => !!node.closest?.('[data-lenis-prevent]') });
+    lenis.on('scroll', ScrollTrigger.update);
+    gsap.ticker.add((t) => lenis!.raf(t * 1000));
+    gsap.ticker.lagSmoothing(0);
+    document.documentElement.classList.add('lenis-on');
+  }
   const proxy = { px: 0, py: 0, pz: 0, tx: 0, ty: 0, tz: 0, ox: 0, oy: 0 };
   const poseVals = (name: string, drift = 0) => {
     const pose = poses[name];
     const f = fitted(pose, { p: new THREE.Vector3(), t: new THREE.Vector3() });
     if (drift) {
-      // slow cinematic dolly + slight orbit while the visitor reads the panel
+      // slow cinematic dolly + orbit while the visitor reads the panel
       const off = f.p.clone().sub(f.t);
-      off.applyAxisAngle(v(0, 1, 0), 0.05 * drift).multiplyScalar(1 - 0.06 * drift);
+      off.applyAxisAngle(v(0, 1, 0), 0.07 * drift).multiplyScalar(1 - 0.08 * drift);
       f.p.copy(f.t).add(off);
     }
     const o = (isMobile() ? pose.offM : pose.off) ?? [0, 0];
@@ -202,12 +401,14 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
   let stops: Stop[] = [];
   let tl: gsap.core.Timeline | null = null;
   let trig: ScrollTrigger | null = null;
+  let maxScroll = 1;
   const absTop = (el: HTMLElement) => el.getBoundingClientRect().top + scrollY;
+  const secTop = (id: string) => stops.find((s) => s.el.id === id || s.name === id);
   const buildPath = () => {
     tl?.kill();
     trig?.kill();
     const vh = innerHeight;
-    const max = Math.max(1, document.documentElement.scrollHeight - vh);
+    maxScroll = Math.max(1, document.documentElement.scrollHeight - vh);
     stops = Array.from(document.querySelectorAll<HTMLElement>('[data-cam]')).map((el) => ({ name: el.dataset.cam!, el, top: absTop(el), h: el.offsetHeight }));
     Object.assign(proxy, poseVals(stops[0].name));
     tl = gsap.timeline({ paused: true });
@@ -215,18 +416,32 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
     stops.forEach((s, i) => {
       let holdStart = 0;
       if (i > 0) {
-        const start = Math.max(prevEnd, s.top - vh);
-        const end = Math.max(start + 1, s.top - vh * 0.12);
-        tl!.to(proxy, { ...poseVals(s.name), duration: end - start, ease: 'power2.inOut' }, start);
+        // long, eased transitions that start as the next chapter enters the screen
+        const start = Math.max(prevEnd, s.top - vh * 1.1);
+        const end = Math.max(start + 1, s.top + vh * 0.05);
+        tl!.to(proxy, { ...poseVals(s.name), duration: end - start, ease: 'sine.inOut' }, start);
         holdStart = end;
       }
       const holdEnd = s.top + s.h - vh;
       if (holdEnd > holdStart + 1) tl!.to(proxy, { ...poseVals(s.name, 1), duration: holdEnd - holdStart, ease: 'none' }, holdStart);
       prevEnd = Math.max(holdEnd, holdStart);
     });
-    tl.set({}, {}, max);
-    trig = ScrollTrigger.create({ start: 0, end: max, scrub: 1, animation: tl });
+    tl.set({}, {}, maxScroll);
+    trig = ScrollTrigger.create({ start: 0, end: maxScroll, scrub: SCRUB, animation: tl });
   };
+
+  /* ------------------------------ Text reveals tied to scroll ------------------------------ */
+  if (!shot) {
+    document.querySelectorAll<HTMLElement>('main .sec:not(.sec-hero) .panel, main .amenity .panel').forEach((panel) => {
+      const kids = Array.from(panel.children).filter((c) => !c.classList.contains('still')) as HTMLElement[];
+      const section = panel.closest('.amenity, .sec') as HTMLElement;
+      gsap.from(kids, {
+        y: 36, opacity: 0, duration: 1.6, ease: 'expo.out', stagger: 0.09,
+        scrollTrigger: { trigger: section, start: 'top 70%', toggleActions: 'play none none reverse' },
+      });
+    });
+    gsap.from('.hero-inner > *', { y: 30, opacity: 0, duration: 1.8, ease: 'expo.out', stagger: 0.1, delay: 0.2 });
+  }
 
   /* ------------------------------ Overrides: unit focus & interior ------------------------------ */
   const ov = { blend: 0, p: new THREE.Vector3(), t: new THREE.Vector3() };
@@ -234,22 +449,21 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
   let selected = -1;
   let hovered = -1;
   let filter = 'all';
-  const look = { yaw: 0, pitch: 0, gy: 0, gp: 0 };
+  const look = { yaw: 0, pitch: 0, gy: 0, gp: 0, sy: 0, sp: 0 };
   const roomById = (id: RoomId) => interior.rooms.find((r) => r.id === id)!;
   const toWorld = (p: V3) => interior.group.localToWorld(p.clone());
   const sp = new THREE.Vector3(), st = new THREE.Vector3();
 
-  const flyTo = (p: V3, t: V3, dur = 1.6) => {
+  const flyTo = (p: V3, t: V3, dur = DUR_FLY) => {
     if (ov.blend < 0.01) {
       ov.p.copy(camera.position);
-      ov.t.copy(sp).lerp(st, 1);
       ov.t.copy(st);
     }
-    gsap.to(ov.p, { x: p.x, y: p.y, z: p.z, duration: dur, ease: 'power3.inOut', overwrite: true });
-    gsap.to(ov.t, { x: t.x, y: t.y, z: t.z, duration: dur, ease: 'power3.inOut', overwrite: true });
-    gsap.to(ov, { blend: 1, duration: dur * 0.7, ease: 'power2.inOut', overwrite: true });
+    gsap.to(ov.p, { x: p.x, y: p.y, z: p.z, duration: dur, ease: EASE_FLY, overwrite: true });
+    gsap.to(ov.t, { x: t.x, y: t.y, z: t.z, duration: dur, ease: EASE_FLY, overwrite: true });
+    gsap.to(ov, { blend: 1, duration: dur * 0.75, ease: 'sine.inOut', overwrite: true });
   };
-  const release = (dur = 1.2) => gsap.to(ov, { blend: 0, duration: dur, ease: 'power2.inOut', overwrite: true });
+  const release = (dur = 2.4) => gsap.to(ov, { blend: 0, duration: dur, ease: 'sine.inOut', overwrite: true });
 
   const recolor = () => {
     UNITS.forEach((u, i) => {
@@ -302,9 +516,10 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
     } catch { /* permission refused: drag still works */ }
   };
 
-  const goRoom = (id: RoomId, dur = 1.4) => {
+  const goRoom = (id: RoomId, dur = 2.6) => {
     const r = roomById(id);
-    look.yaw = 0; look.pitch = 0; gyroBase = null;
+    gsap.to(look, { yaw: 0, pitch: 0, duration: dur * 0.6, ease: 'sine.inOut', overwrite: true });
+    gyroBase = null;
     flyTo(toWorld(r.eye), toWorld(r.lookAt), dur);
     hotspots.forEach((h) => (h.hidden = h.dataset.room === id));
   };
@@ -313,23 +528,23 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
     camMode = 'interior';
     enableGyro();
     hooks.onInterior(true);
-    goRoom('living', 2.2);
+    goRoom('living', 3.4);
   };
   const exitInterior = (releaseCam = true) => {
     if (camMode !== 'interior') return;
     camMode = 'scroll';
     hooks.onInterior(false);
     hotspots.forEach((h) => (h.hidden = true));
-    if (releaseCam) release(1.6);
+    if (releaseCam) release(2.6);
   };
 
   /* ------------------------------ Labels & hotspots (DOM) ------------------------------ */
-  const labels = region.landmarks.map((l) => {
+  const labels = region.landmarks.map((l, i) => {
     const el = document.createElement('div');
     el.className = 'lbl' + (l.home ? ' home' : '');
     el.innerHTML = `<div class="lbl-card"><b>${l.title}</b><span>${l.time}</span></div>`;
     labelsEl.appendChild(el);
-    return { l, el };
+    return { l, el, i };
   });
   const hotspots = interior.rooms.map((r) => {
     const b = document.createElement('button');
@@ -355,9 +570,10 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
     if (vis) el.style.transform = `translate(${((_proj.x + 1) / 2) * innerWidth}px, ${((1 - _proj.y) / 2) * innerHeight}px) translate(-50%, -100%)`;
   };
 
-  /* ------------------------------ Picking ------------------------------ */
+  /* ------------------------------ Pointer: picking, look-around, parallax ------------------------------ */
   const ray = new THREE.Raycaster();
   const ndc = new THREE.Vector2();
+  const mouse = { x: 0, y: 0, sx: 0, sy: 0 };
   let active = 'hero';
   let pickable = false;
   let down: { x: number; y: number; t: number } | null = null;
@@ -368,12 +584,18 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
     const hit = ray.intersectObject(B.overlay, false)[0];
     return hit?.instanceId ?? -1;
   };
+  addEventListener('pointermove', (e) => {
+    if (e.pointerType !== 'mouse') return;
+    mouse.x = (e.clientX / innerWidth) * 2 - 1;
+    mouse.y = (e.clientY / innerHeight) * 2 - 1;
+  }, { passive: true });
   canvas.addEventListener('pointerdown', (e) => {
     down = { x: e.clientX, y: e.clientY, t: performance.now() };
     dragging = camMode === 'interior';
+    if (dragging) canvas.style.cursor = 'grabbing';
   });
   addEventListener('pointerup', (e) => {
-    if (down && camMode === 'interior') dragging = false;
+    if (down && camMode === 'interior') { dragging = false; canvas.style.cursor = 'grab'; }
     if (down && pickable && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 8 && performance.now() - down.t < 600) {
       const i = pickAt(e.clientX, e.clientY);
       if (i >= 0) {
@@ -386,10 +608,12 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
   });
   canvas.addEventListener('pointermove', (e) => {
     if (dragging && down) {
-      look.yaw += e.movementX * 0.0045 * (e.pointerType === 'touch' ? 1.4 : 1);
-      if (e.pointerType !== 'touch') look.pitch = THREE.MathUtils.clamp(look.pitch + e.movementY * 0.003, -0.7, 0.7);
+      // inertial look-around: drag sets a target, the camera eases towards it
+      look.yaw += e.movementX * 0.0042 * (e.pointerType === 'touch' ? 1.4 : 1);
+      if (e.pointerType !== 'touch') look.pitch = THREE.MathUtils.clamp(look.pitch + e.movementY * 0.0028, -0.7, 0.7);
       return;
     }
+    if (camMode === 'interior') canvas.style.cursor = 'grab';
     if (!pickable || e.pointerType === 'touch') return;
     const i = pickAt(e.clientX, e.clientY);
     if (i !== hovered) {
@@ -406,10 +630,42 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
     if (hovered >= 0) { hovered = -1; recolor(); canvas.style.cursor = ''; }
   });
 
-  /* ------------------------------ Optional Meshy GLB replacements ------------------------------ */
-  loadGlbSlots(scene, { palms: site.palmSlots }).then((changed) => {
-    if (changed) renderer.shadowMap.needsUpdate = true;
+  // magnetic primary buttons (desktop)
+  if (finePointer && !shot) {
+    document.querySelectorAll<HTMLElement>('.btn').forEach((b) => {
+      const qx = gsap.quickTo(b, 'x', { duration: 0.6, ease: 'power3.out' });
+      const qy = gsap.quickTo(b, 'y', { duration: 0.6, ease: 'power3.out' });
+      b.addEventListener('pointermove', (e) => {
+        const r = b.getBoundingClientRect();
+        qx((e.clientX - r.left - r.width / 2) * 0.22);
+        qy((e.clientY - r.top - r.height / 2) * 0.3);
+      });
+      b.addEventListener('pointerleave', () => { qx(0); qy(0); });
+    });
+  }
+
+  /* ------------------------------ GLB models (Meshy) replacing procedural props ------------------------------ */
+  const specs: PropSpec[] = [
+    { file: 'palm.glb', hide: [palmsObj], slots: site.palmSlots, fit: { height: 9 } },
+    { file: 'olive-tree.glb', hide: [site.group.getObjectByName('olives')], slots: site.slots.olives, fit: { height: 4.2 } },
+    { file: 'cypress.glb', hide: [site.group.getObjectByName('cypress')], slots: site.slots.cypress, fit: { height: 9.5 } },
+    { file: 'sun-lounger.glb', hide: [site.group.getObjectByName('loungers')], slots: site.slots.loungers, fit: { length: 2.0 } },
+    { file: 'parasol.glb', hide: [site.group.getObjectByName('parasols')], slots: site.slots.parasols, fit: { height: 2.9 } },
+    { file: 'yacht.glb', hide: [region.boats], slots: region.boatSlots, fit: { length: 14 }, shadows: false },
+  ];
+  const carFiles = ['car-hatchback.glb', 'car-suv.glb', 'car-sedan.glb'].filter((f) => availableModels.has(f));
+  carFiles.forEach((file, k) => {
+    specs.push({ file, hide: [site.group.getObjectByName('cars')], slots: site.slots.cars.filter((_, i) => i % carFiles.length === k), fit: { length: 4.5 } });
   });
+  const byFile = new Map<string, PropSpec>();
+  for (const f of interior.furniture) {
+    if (!f.file) continue;
+    let s = byFile.get(f.file);
+    if (!s) byFile.set(f.file, (s = { file: f.file, hide: [], slots: [], fit: { box: f.size.clone() }, parent: interior.group, shadows: false }));
+    s.hide.push(f.object);
+    s.slots.push(new THREE.Matrix4().compose(f.position, new THREE.Quaternion().setFromAxisAngle(v(0, 1, 0), f.rotationY), v(1, 1, 1)));
+  }
+  specs.push(...byFile.values());
 
   /* ------------------------------ Render loop ------------------------------ */
   const clock = new THREE.Timer();
@@ -421,7 +677,12 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
   let frames = 0;
   const lookDir = new THREE.Vector3();
   const tgt = new THREE.Vector3();
+  const right = new THREE.Vector3();
+  const upv = new THREE.Vector3();
   const showOverlay = { o: 0 };
+  let fov = 40;
+  let labelsOn = 0;
+  let lastScrub = -1;
 
   const sectionAt = (y: number) => {
     let name = stops[0]?.name ?? 'hero';
@@ -433,7 +694,6 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
   const onSection = (name: string, prev: string) => {
     if (prev === 'homes' && camMode === 'unit') { focusUnit(null); hooks.onUnitPicked(null); }
     if (prev === 'inside' && camMode === 'interior') exitInterior();
-    if (name === 'location') gsap.fromTo(region.routeUniforms.uDraw, { value: 0 }, { value: 1, duration: 2.6, ease: 'power2.inOut', delay: 0.4 });
     if (name === 'register' && mode === 'day' && !shot) setLighting('sunset');
   };
 
@@ -444,59 +704,94 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
     if (covered) return;
     const t0 = performance.now();
     waterUniforms.uTime.value += dt;
-    region.routeUniforms.uTime.value += dt;
+    skyUniforms.uTime.value += dt;
+    sky.position.copy(camera.position);
+    const y = scrollY;
+    const vh = innerHeight;
 
-    const name = shot ? shot : sectionAt(scrollY);
+    const name = shot ? shot : sectionAt(y);
     if (name !== active) { const prev = active; active = name; onSection(name, prev); }
 
-    // scroll pose
+    // the evening deepens as you scroll (sunset mode)
+    const prog = shot ? 0 : clamp01(y / maxScroll);
+    light.scrub += (prog - light.scrub) * 0.05;
+    if (Math.abs(light.scrub - lastScrub) > 0.0015 && light.t > 0.01) {
+      lastScrub = light.scrub;
+      applyLight();
+      if (performance.now() - lastBake > 500) bakeEnv();
+    }
+
+    // scroll pose + overrides
     sp.set(proxy.px, proxy.py, proxy.pz);
     st.set(proxy.tx, proxy.ty, proxy.tz);
     camera.position.copy(sp).lerp(ov.p, ov.blend);
     tgt.copy(st).lerp(ov.t, ov.blend);
     if (camMode === 'interior' && ov.blend > 0.98) {
+      look.sy += (look.yaw + look.gy - look.sy) * 0.08;
+      look.sp += (look.pitch + look.gp - look.sp) * 0.08;
       lookDir.copy(ov.t).sub(ov.p).normalize();
-      lookDir.applyAxisAngle(v(0, 1, 0), -(look.yaw + look.gy));
-      const right = new THREE.Vector3().crossVectors(lookDir, v(0, 1, 0)).normalize();
-      lookDir.applyAxisAngle(right, -(look.pitch + look.gp));
+      lookDir.applyAxisAngle(v(0, 1, 0), -look.sy);
+      right.crossVectors(lookDir, v(0, 1, 0)).normalize();
+      lookDir.applyAxisAngle(right, -look.sp);
       tgt.copy(camera.position).addScaledVector(lookDir, 5);
+    } else if (finePointer && !shot) {
+      // mouse parallax: the camera drifts gently towards the cursor
+      mouse.sx += (mouse.x - mouse.sx) * 0.035;
+      mouse.sy += (mouse.y - mouse.sy) * 0.035;
+      const dist = camera.position.distanceTo(tgt);
+      lookDir.copy(tgt).sub(camera.position).normalize();
+      right.crossVectors(lookDir, v(0, 1, 0)).normalize();
+      upv.crossVectors(right, lookDir).normalize();
+      const k = dist * 0.028 * (camMode === 'unit' ? 0.5 : 1);
+      camera.position.addScaledVector(right, mouse.sx * k).addScaledVector(upv, -mouse.sy * k * 0.55);
+      tgt.addScaledVector(right, mouse.sx * k * 0.25).addScaledVector(upv, -mouse.sy * k * 0.12);
     }
     camera.lookAt(tgt);
+    // a touch of FOV breathing with scroll speed gives the motion weight
+    const vel = lenis ? Math.min(Math.abs(lenis.velocity), 60) : 0;
+    // a wider lens indoors (~28 mm) so rooms read at their real proportions
+    const baseFov = camMode === 'interior' ? 40 + 16 * ov.blend : 40;
+    fov += (baseFov + vel * 0.045 - fov) * 0.06;
     const near = camera.position.y > 600 ? 8 : ov.blend > 0.5 && camMode === 'interior' ? 0.08 : 0.5;
-    if (camera.near !== near) { camera.near = near; camera.updateProjectionMatrix(); }
+    if (camera.near !== near || Math.abs(camera.fov - fov) > 0.01) { camera.near = near; camera.fov = fov; camera.updateProjectionMatrix(); }
 
     // framing offset so the subject sits beside (desktop) or above (mobile) the text panel
     const inInterior = camMode === 'interior' ? 1 : 0;
     const tx = proxy.ox * (1 - ov.blend * (inInterior ? 1 : 0.4));
     const ty = proxy.oy * (1 - ov.blend * (inInterior ? 1 : 0.2));
-    viewOff.x += (tx - viewOff.x) * 0.08;
-    viewOff.y += (ty - viewOff.y) * 0.08;
+    viewOff.x += (tx - viewOff.x) * 0.05;
+    viewOff.y += (ty - viewOff.y) * 0.05;
     camera.setViewOffset(innerWidth, innerHeight, -viewOff.x * innerWidth, -viewOff.y * innerHeight, innerWidth, innerHeight);
 
-    sky.position.copy(camera.position);
-    (scene.fog as THREE.FogExp2).density = camera.position.y > 600 ? 0.00004 : 0.000105;
 
-    // section-specific layers
-    const wantOverlay = active === 'homes' ? 1 : 0;
-    showOverlay.o += (wantOverlay - showOverlay.o) * 0.1;
-    (B.overlay.material as THREE.MeshBasicMaterial).opacity = showOverlay.o * 0.62;
+    // homes: overlay rises floor by floor with the scroll
+    const homes = secTop('homes');
+    const r = homes ? clamp01((y - homes.top + vh * 0.75) / (vh * 1.1)) : 0;
+    const wantOverlay = active === 'homes' || shot === 'homes' ? 1 : 0;
+    showOverlay.o += (wantOverlay - showOverlay.o) * 0.06;
+    reveal.value = PLATEAU + (shot ? 1 : r) * (PLINTH + 4 * FLOOR_H + 1.5) - 0.2;
+    overlayMat.opacity = showOverlay.o * 0.6;
     B.overlay.visible = showOverlay.o > 0.01;
     pickable = active === 'homes' && showOverlay.o > 0.5;
-    const ro = region.routeUniforms.uOpacity;
-    ro.value += ((active === 'location' ? 1 : 0) - ro.value) * 0.08;
-    region.routes.visible = ro.value > 0.01;
-    for (const { l, el } of labels) place(el, l.pos, ro.value > 0.5);
+
+    // setting: labels appear one by one as you scroll through the chapter
+    const loc = secTop('location');
+    const lp = loc ? clamp01((y - loc.top + vh * 0.6) / (vh * 1.0)) : 0;
+    labelsOn += ((active === 'location' ? 1 : 0) - labelsOn) * 0.06;
+    for (const { l, el, i } of labels) place(el, l.pos, labelsOn > 0.5 && (l.home || lp > 0.12 + i * 0.14));
     if (camMode === 'interior' && ov.blend > 0.9) hotspots.forEach((h) => !h.hidden && place(h, toWorld(roomById(h.dataset.room as RoomId).hotspot), true));
     else hotspots.forEach((h) => h.classList.remove('on'));
     place(tip, hovered >= 0 ? B.slots[hovered].facade.clone().add(v(0, 2.2, 0)) : camera.position, hovered >= 0 && pickable);
 
-    renderer.render(scene, camera);
+    if (composer) composer.render();
+    else renderer.render(scene, camera);
 
     // adaptive resolution: if frames are slow, drop the pixel ratio a step
     frameAvg = frameAvg * 0.95 + (performance.now() - t0 + dt * 1000) * 0.5 * 0.05;
     if (++frames % 90 === 0 && frameAvg > 30 && dpr > 1) {
       dpr = Math.max(1, dpr - 0.25);
       renderer.setPixelRatio(dpr);
+      composer?.setPixelRatio(dpr);
     }
   };
   const start = () => {
@@ -517,6 +812,7 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
 
   addEventListener('resize', () => {
     renderer.setSize(innerWidth, innerHeight, false);
+    composer?.setSize(innerWidth, innerHeight);
     camera.aspect = innerWidth / innerHeight;
     camera.updateProjectionMatrix();
   });
@@ -533,11 +829,14 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
     hooks.onLighting(m);
     gsap.to(light, {
       t: m === 'sunset' ? 1 : 0,
-      duration: 2.4,
-      ease: 'power2.inOut',
+      duration: 4.2,
+      ease: 'sine.inOut',
       overwrite: true,
-      onUpdate: applyLight,
-      onComplete: bakeEnv,
+      onUpdate: () => {
+        applyLight();
+        if (performance.now() - lastBake > 350) bakeEnv();
+      },
+      onComplete: () => { applyLight(true); bakeEnv(); },
     });
   };
 
@@ -557,6 +856,8 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
   await nextFrame();
   stage.classList.add('is-live');
   hooks.onLighting(mode);
+  // models stream in after the scene is live, one at a time
+  const modelsDone = loadProps(scene, specs, () => { renderer.shadowMap.needsUpdate = true; });
 
   const api: WorldApi = {
     focusUnit,
@@ -572,11 +873,15 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
   w.__world = {
     pose(name: string) { const s = poseVals(name); s.ox = 0; s.oy = 0; camMode = 'scroll'; Object.assign(proxy, s); ov.blend = 0; },
     set(p: number[], t: number[]) { camMode = 'scroll'; Object.assign(proxy, { px: p[0], py: p[1], pz: p[2], tx: t[0], ty: t[1], tz: t[2], ox: 0, oy: 0 }); ov.blend = 0; },
-    room(id: RoomId) { camMode = 'interior'; const r = roomById(id); ov.p.copy(toWorld(r.eye)); ov.t.copy(toWorld(r.lookAt)); ov.blend = 1; look.yaw = 0; look.pitch = 0; },
-    light(m: 'day' | 'sunset') { mode = m; light.t = m === 'sunset' ? 1 : 0; applyLight(); bakeEnv(); },
-    capture(type = 'image/webp', q = 0.82) { renderer.render(scene, camera); return canvas.toDataURL(type, q); },
-    info() { return { calls: renderer.info.render.calls, tris: renderer.info.render.triangles, tier, dpr }; },
+    room(id: RoomId) { camMode = 'interior'; const r = roomById(id); ov.p.copy(toWorld(r.eye)); ov.t.copy(toWorld(r.lookAt)); ov.blend = 1; look.yaw = look.pitch = look.sy = look.sp = 0; },
+    light(m: 'day' | 'sunset', scrub = 0) { mode = m; light.t = m === 'sunset' ? 1 : 0; light.scrub = scrub; applyLight(true); bakeEnv(); },
+    capture(type = 'image/webp', q = 0.82) { if (composer) composer.render(); else renderer.render(scene, camera); return canvas.toDataURL(type, q); },
+    info() { return { calls: renderer.info.render.calls, tris: renderer.info.render.triangles, tier, dpr, models: [...availableModels] }; },
+    models: modelsDone,
   };
-  if (shot) w.__shotReady = true;
+  if (shot) {
+    await modelsDone;
+    w.__shotReady = true;
+  }
   return api;
 }

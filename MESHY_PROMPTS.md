@@ -1,76 +1,51 @@
-# Meshy AI prompts for Lumaral Residences (optional GLB upgrades)
+# GLB models for Lumaral Residences: exact file names + Meshy AI prompts
 
-The live demo is 100 % procedural Three.js, with no models to download. These prompts are for
-optional hero props that replace procedural ones. Drop the exported `.glb` into `public/models/`
-and list it in `public/models/manifest.json`. The loader (`src/scene/glb.ts`) instances the model
-onto the existing slots, scales it to `height` (metres) and hides the procedural version.
+The site detects these files automatically. Put the raw Meshy exports in `models-src/` with the
+**exact file name** below, run `npm run models` (compresses into `public/models/`), and restart the dev
+server. Each model then replaces its procedural stand-in at every placement and is scaled to fit.
 
-```json
-{ "palms": { "file": "palm.glb", "height": 9 } }
-```
+## Settings for every model (important for speed and realism)
+- Meshy **Text to 3D**, art style **Realistic**, **PBR textures ON**, texture resolution **2K**
+  (the compressor scales it to 1K/512 px).
+- Remesh / target polycount: **props used many times = 3k–8k triangles**, **interior hero pieces = 15k–30k**.
+- Orientation: model standing upright (Y up), **front facing +Z**. One single object, no ground plane.
+- Export: **GLB**.
+- Negative prompt for all: `ground, floor, base plate, pedestal, background, text, logo, multiple objects, cartoon, low quality, blurry texture`
 
-Only `palms` is wired to slots today. The other props below come with their target slot so they
-can be added the same way: pass a `Matrix4[]` for the slot from `site.ts` / `region.ts`.
+## Exterior (biggest visual impact first)
+| File name | Prompt |
+|---|---|
+| `palm.glb` | Tall Washingtonia robusta palm tree, slender slightly curved trunk with realistic ringed bark texture, dense crown of fan-shaped green fronds with a few dry brown fronds hanging below, photorealistic, Mediterranean resort landscaping |
+| `olive-tree.glb` | Mature Mediterranean olive tree, thick twisted gnarled grey trunk splitting into several branches, dense rounded canopy of small silvery-green leaves, photorealistic, Andalusian garden |
+| `cypress.glb` | Italian cypress tree (Cupressus sempervirens), tall narrow columnar flame shape, dense dark green foliage with realistic texture, photorealistic |
+| `sun-lounger.glb` | Luxury resort pool sun lounger, white powder-coated aluminium frame, thick sand-coloured outdoor fabric cushion, backrest slightly raised, photorealistic, high-end hotel pool furniture |
+| `parasol.glb` | Round luxury beach parasol, open, natural ecru linen canopy with a fringe, polished teak pole, heavy base, photorealistic |
+| `yacht.glb` | Modern white 45-foot sailing yacht at anchor, mast with furled mainsail, teak deck, stainless fittings, photorealistic, no water |
+| `car-sedan.glb` | Modern premium electric sedan car, metallic dark grey paint, realistic glass and wheels, photorealistic |
+| `car-suv.glb` | Modern premium compact SUV, pearl white paint, realistic glass and alloy wheels, photorealistic |
+| `car-hatchback.glb` | Modern compact hatchback car, metallic deep blue paint, realistic glass and wheels, photorealistic |
 
-## Settings that keep it fast (apply to every prompt)
-- Meshy **Text to 3D**, art style **Realistic** for the base, then **Remesh**: *Quad / Triangle*,
-  target **1 500–4 000 triangles** for props instanced dozens of times (palms, loungers), and
-  **≤ 10 000** for one-off hero props.
-- Texture: **1K (1024)** base colour only, no PBR maps needed (the scene is a stylised
-  architectural model). Enable **"Remove lighting / delight"** so there is no baked shading.
-- Export **GLB**, Y-up, origin at the base centre. Then compress with:
-  `npx gltf-transform optimize in.glb out.glb --texture-compress webp --texture-size 1024`
-  (adds Draco/meshopt; aim for **< 300 KB per prop**).
-- Negative prompt for all: `photo background, ground plane, base, pedestal, text, logo, multiple objects, low quality, noisy texture`
-
-## Prompts
-
-### 1. Mediterranean palm (slot: `palms`, height 9 m)
-> A single slender Washingtonia palm tree, gently curved trunk with subtle ring texture, crown of
-> 12 long fan-shaped fronds drooping softly, warm Mediterranean style, clean stylised
-> architectural-model look, muted olive-green leaves, sandy-brown trunk, isolated object, centered.
-
-### 2. Stone pine for the hills (slot: hill trees in `region.ts`, height 12 m)
-> A Mediterranean umbrella stone pine (Pinus pinea), straight bare trunk splitting into a broad
-> flat umbrella-shaped canopy, low-poly stylised, dark olive-green canopy, reddish-brown bark,
-> single tree, isolated, centered.
-
-### 3. Olive tree (slot: garden olives in `site.ts`, height 4 m)
-> A small old olive tree with a twisted gnarled trunk and a rounded silvery-green canopy,
-> Andalusian garden style, stylised architectural model, soft muted colours, single tree,
-> isolated, centered.
-
-### 4. Pool sun lounger (slot: pool loungers, length 2 m)
-> A modern minimalist outdoor sun lounger, white powder-coated aluminium frame, sand-coloured
-> fabric cushion, adjustable backrest slightly raised, luxury resort pool deck furniture, clean
-> simple geometry, isolated, centered.
-
-### 5. Beach parasol (slot: pool & beach parasols, height 2.6 m)
-> A round resort beach parasol, natural linen canopy in warm sand colour with a scalloped edge,
-> slim teak pole, closed base, minimalist luxury Mediterranean style, isolated, centered.
-
-### 6. Outdoor dining set for the show-apartment terrace (one-off, ~1 m tall)
-> A round outdoor bistro table with two woven rope armchairs, teak and off-white rope, modern
-> Mediterranean terrace furniture set, compact, clean geometry, isolated, centered.
-
-### 7. Terracotta planter with olive sapling (terrace planters, height 1.6 m)
-> A tall cylindrical terracotta planter with a small olive tree sapling, matte clay texture,
-> modern Mediterranean terrace decor, isolated, centered.
-
-### 8. Sailing yacht for the marina (slot: boats in `region.ts`, length 14 m)
-> A modern white 45-foot sailing yacht moored, single mast with furled sail, teak deck, clean
-> low-poly hull, viewed as a complete boat, isolated, centered, no water.
-
-### 9. Lifeguard tower for the beach (one-off, height 4 m)
-> A wooden Spanish beach lifeguard tower on stilts with a small shaded cabin and ladder,
-> sun-bleached white and terracotta paint, stylised, isolated, centered.
-
-### 10. Show-apartment sofa (interior upgrade, length 2.6 m)
-> A contemporary low L-shaped sofa in natural linen, deep seat, slim oak legs, two terracotta
-> cushions, high-end Mediterranean interior design, clean geometry, isolated, centered.
+## Show apartment interior (seen up close, so it pays to use higher quality)
+| File name | Prompt |
+|---|---|
+| `sofa.glb` | Contemporary low L-shaped modular sofa, natural oatmeal linen upholstery with soft creases, deep seat, slim oak legs, two terracotta cushions, photorealistic, luxury Mediterranean apartment |
+| `armchair.glb` | Modern lounge armchair, curved oak frame, cream bouclé upholstery, photorealistic |
+| `coffee-table.glb` | Low round travertine coffee table, honed beige travertine with natural pores, solid pedestal base, photorealistic |
+| `rug.glb` | Large round hand-woven wool rug, natural ivory with subtle texture, flat, photorealistic |
+| `sideboard.glb` | Long low modern sideboard, light oak with fluted doors and slim brass handles, photorealistic |
+| `floor-lamp.glb` | Modern arched floor lamp, brushed brass stem, linen drum shade, photorealistic |
+| `potted-olive-tree.glb` | Small olive tree in a large matte terracotta pot, indoor decor, photorealistic |
+| `dining-set.glb` | Rectangular solid oak dining table for six with six woven-seat oak dining chairs, Scandinavian-Mediterranean style, photorealistic |
+| `bar-stool.glb` | Counter-height bar stool, light oak frame, round woven rush seat, photorealistic |
+| `pendant-light.glb` | Single dome pendant lamp, brushed brass shade, short black cord, photorealistic |
+| `bed.glb` | King-size bed with tall upholstered sand-linen headboard, white crumpled linen bedding, pillows and a folded throw, photorealistic, boutique hotel bedroom |
+| `nightstand.glb` | Small oak bedside table with one drawer and brass knob, photorealistic |
+| `table-lamp.glb` | Ceramic table lamp, matte white glazed base, pleated linen shade, photorealistic |
+| `bed-bench.glb` | Upholstered bed-end bench, sand linen seat, oak legs, photorealistic |
+| `bistro-set.glb` | Outdoor terrace bistro set, small round teak table with two woven rope armchairs, photorealistic |
+| `terrace-planter.glb` | Tall cylindrical terracotta planter with a lush rosemary and lavender plant, photorealistic |
 
 ## Notes
-- Keep prop counts in mind: every palm GLB is drawn ~40 times through instancing, so triangle
-  count matters more than texture size.
-- After adding a model, re-run Lighthouse. The GLB loader and the models load after the 3D is
-  live, so they don't affect LCP. They do add to the total download.
+- The buildings and site are modelled in Blender (`blender/build_scene.py`) and don't need GLBs from you.
+- Interior pieces are fitted into the space the procedural piece occupied, so proportions matter more
+  than absolute size.

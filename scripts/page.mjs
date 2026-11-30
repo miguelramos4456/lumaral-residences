@@ -9,8 +9,11 @@ const page = await b.newPage({ viewport: { width: +w, height: +h }, deviceScaleF
 page.on('pageerror', (e) => console.log('[pageerror]', e.message));
 page.on('console', (m) => { if (m.type() === 'error') console.log('[console]', m.text()); });
 await page.goto(url, { waitUntil: 'load' });
+await page.waitForTimeout(2600);
 await page.screenshot({ path: `${out}/${w}-00-first.png` });
-await page.mouse.wheel(0, 10);
+await page.click('#enter');
+await page.waitForTimeout(700);
+await page.screenshot({ path: `${out}/${w}-00b-loading.png` });
 await page.waitForFunction(() => document.getElementById('stage').classList.contains('is-live'), null, { timeout: 90000 });
 let i = 1;
 for (const st of steps) {
