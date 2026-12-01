@@ -5,8 +5,9 @@ import Lenis from 'lenis';
 import type { AppHooks, WorldApi } from '../main';
 import { UNITS, SHOW_UNIT_ID, STATUS_LABEL, fmtPrice, PLINTH, FLOOR_H, BUILDINGS, UNIT_W, BUILDING_D, TERRACE_D } from '../data/units';
 import { createInteract, type Hotspot, type BuildingHit } from './interact';
-import { PRESETS, clonePreset, lerpPreset, waterUniforms, skyUniforms, buildTerrain, makeSea, makeSky, PLATEAU } from './env';
+import { PRESETS, clonePreset, lerpPreset, waterUniforms, skyUniforms, makeSea, makeSky, PLATEAU } from './env';
 import { makeMaterials, nextFrame } from './kit';
+import { buildIslandTerrain, buildSectionWalls, buildIslandSea, buildPlinth } from './diorama';
 import { buildBuildings, STATUS_COLOR } from './buildings';
 import { buildSite } from './site';
 import { buildRegion } from './region';
@@ -62,7 +63,7 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
   const scene = new THREE.Scene();
   // a bounded world: the bay, the hillside and the mountains; fog carries it to the horizon
   const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.5, 6000);
-  scene.fog = new THREE.FogExp2(0xe7b392, 0.00042);
+  scene.fog = new THREE.FogExp2(0xe7b392, 0.00055);
 
   const progress = (p: number) => hooks.onProgress(p);
   progress(0.08);
@@ -97,10 +98,7 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
 
   const texLoader = new THREE.TextureLoader();
   const seaNormal = texLoader.load(import.meta.env.BASE_URL + 'textures/water_nor_512.webp');
-  const water = new THREE.Mesh(new THREE.PlaneGeometry(40000, 40000).rotateX(-Math.PI / 2), makeSea(seaNormal));
-  water.position.set(700, 0, 0);
-  water.name = 'sea';
-  scene.add(water);
+  scene.add(buildIslandSea(makeSea(seaNormal)));
   await nextFrame();
 
   /* ------------------------------ Lighting state ------------------------------ */
@@ -138,7 +136,8 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
     skyUniforms.uSunDir.value.copy(cur.sunDir);
     skyUniforms.uSun.value.copy(cur.sun);
     skyUniforms.uGlow.value = cur.glow;
-    skyUniforms.uCloud.value = 0.35 + 0.3 * light.t;
+    skyUniforms.uCloud.value = 0; // studio backdrop: no clouds, no sun disc
+    skyUniforms.uDisc.value = 0;
     waterUniforms.uDeep.value.copy(cur.deep);
     waterUniforms.uShallow.value.copy(cur.shallow);
     waterUniforms.uSky.value.copy(cur.skyHorizon).lerp(cur.skyTop, 0.45);
@@ -180,7 +179,9 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
   mats.glass.envMapIntensity = 1.5;
 
   /* ------------------------------ Geometry ------------------------------ */
-  const terrain = buildTerrain(lowEnd);
+  const terrain = buildIslandTerrain(lowEnd);
+  scene.add(buildSectionWalls(lowEnd));
+  scene.add(await buildPlinth());
   terrainTextures(terrain.material as THREE.MeshStandardMaterial, bank.get('hills'), bank.get('sand'), bank.get('rock'), bank.get('ground'));
   scene.add(terrain);
   await nextFrame();
@@ -188,6 +189,10 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
   scene.add(B.group);
   // unit glazing: reflective glass that glows warm from inside as the evening comes on
   const unitGlass = mats.glass.clone();
+  // semi-transparent glazing: the furnished rooms behind it (modelled in Blender) read through, with reflections on top
+  unitGlass.transparent = true;
+  unitGlass.opacity = 0.42;
+  unitGlass.depthWrite = false;
   unitGlass.customProgramCacheKey = () => 'unit-glass';
   unitGlass.onBeforeCompile = (s) => {
     s.uniforms.uGlow = glassGlow;
@@ -367,33 +372,15 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
     }
   }
 
-  /* ------------------------------ Post-processing (high tier) ------------------------------ */
-  type Composer = { render: () => void; setSize: (w: number, h: number) => void; setPixelRatio: (r: number) => void };
-  let composer: Composer | null = null;
-  if (tier === 'high') {
-    const [{ EffectComposer }, { RenderPass }, { UnrealBloomPass }, { OutputPass }] = await Promise.all([
-      import('three/examples/jsm/postprocessing/EffectComposer.js'),
-      import('three/examples/jsm/postprocessing/RenderPass.js'),
-      import('three/examples/jsm/postprocessing/UnrealBloomPass.js'),
-      import('three/examples/jsm/postprocessing/OutputPass.js'),
-    ]);
-    const rt = new THREE.WebGLRenderTarget(innerWidth * dpr, innerHeight * dpr, { type: THREE.HalfFloatType, samples: 4 });
-    const c = new EffectComposer(renderer, rt);
-    c.addPass(new RenderPass(scene, camera));
-    c.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), 0.14, 0.45, 3.2));
-    c.addPass(new OutputPass());
-    composer = c;
-  }
-
+  /* Post-processing: none. A bloom pass was removed because on some GPUs one invalid pixel is smeared
+     by the blur into large black patches (seen as the sky turning black while scrolling). */
   /* ------------------------------ Camera poses ------------------------------ */
   const slotOf = (id: string) => B.slots.find((s) => s.unit.id === id)!;
   const showFront = showSlot.facade.clone();
   const n = showSlot.normal;
-  const regSlot = slotOf('B-3.2');
-  const regEye = regSlot.facade.clone().addScaledVector(regSlot.normal, 1.0).add(v(0, 0.1, 0));
   const poses: Record<string, Pose> = {
-    hero: { p: v(96, 24, 124), t: v(-18, 14, -6), off: [0, 0], offM: [0.08, 0] },
-    location: { p: v(-120, 70, 265), t: v(15, 32, -150), off: [0.14, 0], offM: [0, -0.14] },
+    hero: { p: v(175, 92, 375), t: v(-6, -4, 28), off: [0, 0], offM: [0.06, 0.04] },
+    location: { p: v(-215, 120, 210), t: v(10, 0, 20), off: [0.14, 0], offM: [0, -0.14] },
     homes: { p: v(-8, 42, 158), t: v(0, 12, -2), fit: 160, off: [-0.17, 0], offM: [0, -0.3] },
     inside: { p: showFront.clone().addScaledVector(n, 24).add(v(-6, 3.5, 0)), t: showFront.clone().add(v(0, -0.4, 0)), off: [0.15, 0], offM: [0, -0.2] },
     pool: { p: v(-36, 20, 60), t: v(2, 6, 17), off: [0.14, 0], offM: [0, -0.18] },
@@ -402,7 +389,8 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
     parking: { p: v(-112, 48, -22), t: v(12, 2, -50), off: [-0.14, 0], offM: [0, -0.18] },
     garage: { p: v(-66, 13, -60), t: v(-34, 2.5, -44), off: [0.14, 0], offM: [0, -0.18] },
     beach: { p: v(30, 14, 110), t: v(0, 7, 60), off: [0, 0], offM: [0, -0.1] },
-    register: { p: regEye, t: regEye.clone().add(v(-62, -9, 100)), off: [0, 0], offM: [0, 0] },
+    // final chapter: the whole model at sunset from the sea side, wordmark on the plinth in view
+    register: { p: v(-120, 70, 360), t: v(10, -2, 40), off: [0.2, 0], offM: [0, -0.18] },
   };
   const isMobile = () => innerWidth < 761;
   const fitted = (pose: Pose, out: { p: V3; t: V3 }) => {
@@ -921,15 +909,13 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
       kinds: exploring ? undefined : active === 'hero' || active === 'location' ? ['building', 'parking', 'amenity'] : ['amenity', 'parking'],
     });
 
-    if (composer) composer.render();
-    else renderer.render(scene, camera);
+    renderer.render(scene, camera);
 
     // adaptive resolution: if frames are slow, drop the pixel ratio a step
     frameAvg = frameAvg * 0.95 + (performance.now() - t0 + dt * 1000) * 0.5 * 0.05;
     if (++frames % 90 === 0 && frameAvg > 30 && dpr > 1) {
       dpr = Math.max(1, dpr - 0.25);
       renderer.setPixelRatio(dpr);
-      composer?.setPixelRatio(dpr);
     }
   };
   const start = () => {
@@ -950,7 +936,6 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
 
   addEventListener('resize', () => {
     renderer.setSize(innerWidth, innerHeight, false);
-    composer?.setSize(innerWidth, innerHeight);
     camera.aspect = innerWidth / innerHeight;
     camera.updateProjectionMatrix();
   });
@@ -1013,7 +998,7 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
     set(p: number[], t: number[]) { camMode = 'scroll'; Object.assign(proxy, { px: p[0], py: p[1], pz: p[2], tx: t[0], ty: t[1], tz: t[2], ox: 0, oy: 0 }); ov.blend = 0; },
     room(id: RoomId) { camMode = 'interior'; const r = roomById(id); ov.p.copy(toWorld(r.eye)); ov.t.copy(toWorld(r.lookAt)); ov.blend = 1; look.yaw = look.pitch = look.sy = look.sp = 0; },
     light(m: 'day' | 'sunset', scrub = 0) { mode = m; light.t = m === 'sunset' ? 1 : 0; light.scrub = scrub; applyLight(true); bakeEnv(); },
-    capture(type = 'image/webp', q = 0.82) { if (composer) composer.render(); else renderer.render(scene, camera); return canvas.toDataURL(type, q); },
+    capture(type = 'image/webp', q = 0.82) { renderer.render(scene, camera); return canvas.toDataURL(type, q); },
     info() { return { calls: renderer.info.render.calls, tris: renderer.info.render.triangles, tier, dpr, models: [...availableModels] }; },
     models: modelsDone,
   };

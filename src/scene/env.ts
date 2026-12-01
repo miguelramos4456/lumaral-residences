@@ -142,9 +142,9 @@ export const PRESETS: Record<'day' | 'sunset', LightPreset> = {
     hemiSky: new THREE.Color('#d7e9fb'),
     hemiGround: new THREE.Color('#bba383'),
     hemiI: 1.15,
-    skyTop: new THREE.Color('#3f7fc9'),
-    skyHorizon: new THREE.Color('#d4e5ee'),
-    fog: new THREE.Color('#d2e2ea'),
+    skyTop: new THREE.Color('#9db7c6'),
+    skyHorizon: new THREE.Color('#eee6d8'),
+    fog: new THREE.Color('#dfe0d8'),
     deep: new THREE.Color('#0e4a68'),
     shallow: new THREE.Color('#2ba6b3'),
     exposure: 0.92,
@@ -161,9 +161,9 @@ export const PRESETS: Record<'day' | 'sunset', LightPreset> = {
     hemiSky: new THREE.Color('#d4cdd2'),
     hemiGround: new THREE.Color('#7d6a58'),
     hemiI: 1.35,
-    skyTop: new THREE.Color('#41639a'),
-    skyHorizon: new THREE.Color('#f8b98a'),
-    fog: new THREE.Color('#d9b9a5'),
+    skyTop: new THREE.Color('#1d2c38'),
+    skyHorizon: new THREE.Color('#e2ae8a'),
+    fog: new THREE.Color('#c99f86'),
     deep: new THREE.Color('#123b5c'),
     shallow: new THREE.Color('#1f7488'),
     exposure: 1.0,
@@ -214,6 +214,7 @@ export const skyUniforms = {
   uGlow: { value: 0.5 },
   uTime: { value: 0 },
   uCloud: { value: 0.5 },
+  uDisc: { value: 1 },
 };
 
 export function makeSky() {
@@ -231,7 +232,7 @@ export function makeSky() {
       }`,
     fragmentShader: /* glsl */ `
       uniform vec3 uTop; uniform vec3 uHorizon; uniform vec3 uSunDir; uniform vec3 uSun;
-      uniform float uGlow; uniform float uTime; uniform float uCloud;
+      uniform float uGlow; uniform float uTime; uniform float uCloud; uniform float uDisc;
       varying vec3 vDir;
       float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float vnoise(vec2 p) {
@@ -249,7 +250,7 @@ export function makeSky() {
         float s = max(dot(d, uSunDir), 0.0);
         // soft halo + small disc, deliberately restrained so the sun never dominates the frame
         col += uSun * (pow(s, 10.0) * 0.12 * uGlow + pow(s, 120.0) * 0.16 * uGlow);
-        col += uSun * smoothstep(0.99965, 0.9999, s) * 0.55;
+        col += uSun * smoothstep(0.99965, 0.9999, s) * 0.55 * uDisc;
         // high, thin cloud drifting slowly, lit by the sun
         if (d.y > 0.0) {
           vec2 cp = d.xz / (d.y + 0.12) * 1.6 + vec2(uTime * 0.004, uTime * 0.0015);

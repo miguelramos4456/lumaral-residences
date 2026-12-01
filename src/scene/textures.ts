@@ -110,7 +110,8 @@ export function triplanar(mat: THREE.MeshStandardMaterial, tex: TexSet, o: TriOp
           return mix(mix(tpHash(i), tpHash(i + vec2(1.0, 0.0)), f.x),
                      mix(tpHash(i + vec2(0.0, 1.0)), tpHash(i + vec2(1.0, 1.0)), f.x), f.y);
         }
-        vec3 tpW() { vec3 w = pow(abs(normalize(vTpNorm)), vec3(4.0)); return w / (w.x + w.y + w.z); }`,
+        vec3 tpN0() { return length(vTpNorm) > 1e-5 ? normalize(vTpNorm) : vec3(0.0, 1.0, 0.0); }
+        vec3 tpW() { vec3 w = pow(abs(tpN0()), vec3(4.0)); return w / max(w.x + w.y + w.z, 1e-4); }`,
       )
       .replace(
         '#include <map_fragment>',
@@ -132,7 +133,7 @@ export function triplanar(mat: THREE.MeshStandardMaterial, tex: TexSet, o: TriOp
             diffuseColor.rgb *= 1.0 + uTpMacro * 0.12 * clamp(broad, -1.0, 1.0);
           }
           if (uTpGrime > 0.0) {
-            float vertical = 1.0 - smoothstep(0.35, 0.85, abs(normalize(vTpNorm).y));
+            float vertical = 1.0 - smoothstep(0.35, 0.85, abs(tpN0().y));
             float atBase = 1.0 - smoothstep(0.0, 1.2, vTpPos.y - uTpGrimeBase);
             float faceAxis = mix(vTpPos.x, vTpPos.z, step(abs(vTpNorm.z), abs(vTpNorm.x)));
             float streak = pow(tpNoise(vec2(faceAxis * 11.0, vTpPos.y * 0.09)), 3.0);
@@ -152,7 +153,7 @@ export function triplanar(mat: THREE.MeshStandardMaterial, tex: TexSet, o: TriOp
         if (uTpNorStrength > 0.0) {
           vec3 w = tpW();
           vec3 p = vTpPos * uTpScale;
-          vec3 wn = normalize(vTpNorm);
+          vec3 wn = tpN0();
           vec3 nX = texture2D(uTpNor, p.zy).xyz * 2.0 - 1.0;
           vec3 nY = texture2D(uTpNor, p.xz).xyz * 2.0 - 1.0;
           vec3 nZ = texture2D(uTpNor, p.xy).xyz * 2.0 - 1.0;
@@ -206,7 +207,7 @@ export function terrainTextures(mat: THREE.MeshStandardMaterial, hills: TexSet, 
         `#include <color_fragment>
         {
           float d = length(cameraPosition - vTPos);
-          vec3 n = normalize(vTNrm);
+          vec3 n = length(vTNrm) > 1e-5 ? normalize(vTNrm) : vec3(0.0, 1.0, 0.0);
           vec2 p = vTPos.xz;
           // slope & height masks (rock on steep faces, more rock higher up)
           float slope = 1.0 - n.y;
@@ -220,7 +221,7 @@ export function terrainTextures(mat: THREE.MeshStandardMaterial, hills: TexSet, 
           float gk = lum(texture2D(uGround, p / 4.0).rgb) / lum(uGroundAvg);
           hk *= mix(1.0, gk, 0.55 * terrNear);
           // rock: triplanar (x/z projections on steep faces), its own colour
-          vec3 w = pow(abs(n), vec3(4.0)); w /= (w.x + w.y + w.z);
+          vec3 w = pow(abs(n), vec3(4.0)); w /= max(w.x + w.y + w.z, 1e-4);
           vec3 rp = vTPos / 22.0;
           float rk = lum(texture2D(uRock, rp.zy).rgb * w.x + texture2D(uRock, rp.xz).rgb * w.y + texture2D(uRock, rp.xy).rgb * w.z) / lum(uRockAvg);
           vec3 rockCol = vec3(0.55, 0.49, 0.41) * mix(1.0, rk, 0.9);
@@ -239,10 +240,10 @@ export function terrainTextures(mat: THREE.MeshStandardMaterial, hills: TexSet, 
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
         {
-          vec3 wn = normalize(vTNrm);
+          vec3 wn = length(vTNrm) > 1e-5 ? normalize(vTNrm) : vec3(0.0, 1.0, 0.0);
           vec2 p = vTPos.xz;
           // rock: whiteout-blended triplanar normals matching the triplanar albedo projection
-          vec3 w = pow(abs(wn), vec3(4.0)); w /= (w.x + w.y + w.z);
+          vec3 w = pow(abs(wn), vec3(4.0)); w /= max(w.x + w.y + w.z, 1e-4);
           vec3 rp = vTPos / 22.0;
           vec3 nX = texture2D(uRockNor, rp.zy).xyz * 2.0 - 1.0;
           vec3 nY = texture2D(uRockNor, rp.xz).xyz * 2.0 - 1.0;

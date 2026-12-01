@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { heightAt, coastZ, PLATEAU, WORLD } from './env';
+import { heightAt, coastZ, PLATEAU } from './env';
 import type { Mats } from './kit';
 import { stonePineGeometry, scrubGeometry, lobe } from './foliage';
+import { insideIsland, ISLAND } from './diorama';
 
 /* The immediate setting around the development: the hillside amphitheatre with stone pines and a
    scatter of white villas, and a few yachts moored in the bay. No distant map. */
@@ -38,20 +39,19 @@ export function buildRegion(mats: Mats, lowEnd: boolean): RegionResult {
   /* ---------- Stone pines + dense maquis scrub over the hillside ---------- */
   const pineGeo = stonePineGeometry();
   const treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 });
-  const treeCount = lowEnd ? 900 : 1800;
+  const treeCount = lowEnd ? 260 : 520;
   const trees = new THREE.InstancedMesh(pineGeo, treeMat, treeCount);
   let ti = 0;
   // clustered placement: pick cluster centres, then scatter around them
   for (let k = 0; ti < treeCount && k < treeCount * 8; k++) {
     const cluster = Math.floor(k / 9);
-    const cx = (rand(cluster * 7 + 1) * 2 - 1) * (WORLD - 200);
-    const cz = -WORLD + 200 + rand(cluster * 7 + 2) * (WORLD + 150);
+    const cx = ISLAND.cx + (rand(cluster * 7 + 1) * 2 - 1) * ISLAND.A;
+    const cz = ISLAND.cz + (rand(cluster * 7 + 2) * 2 - 1) * ISLAND.B;
     const x = cx + (rand(k * 3 + 1) - 0.5) * 70;
     const z = cz + (rand(k * 3 + 2) - 0.5) * 70;
     const d = coastZ(x) - z;
-    if (d < 60 || inSite(x, z)) continue;
+    if (d < 60 || inSite(x, z) || z > 50 || !insideIsland(x, z, 5)) continue; // keep the sea view in front of the homes open
     const y = heightAt(x, z);
-    if (y > 480 && rand(k + 7) > 0.3) continue;
     const sc = 0.75 + rand(k * 7) * 0.7;
     m.compose(new THREE.Vector3(x, y - 0.4, z), q.setFromAxisAngle(up, rand(k * 5) * 6.28), new THREE.Vector3(sc, sc * (0.85 + rand(k * 11) * 0.35), sc));
     trees.setMatrixAt(ti++, m);
@@ -60,7 +60,7 @@ export function buildRegion(mats: Mats, lowEnd: boolean): RegionResult {
   group.add(trees);
 
   // maquis: dense low evergreen scrub (lentisk, rosemary, broom) that gives the hills their texture
-  const scrubCount = lowEnd ? 4000 : 9000;
+  const scrubCount = lowEnd ? 1400 : 3200;
   const scrubGeo = scrubGeometry();
   const scrubMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
   const scrub = new THREE.InstancedMesh(scrubGeo, scrubMat, scrubCount);
@@ -70,11 +70,11 @@ export function buildRegion(mats: Mats, lowEnd: boolean): RegionResult {
   let si = 0;
   for (let k = 0; si < scrubCount && k < scrubCount * 4; k++) {
     // concentrated where the camera actually looks: within ~1 km of the residences
-    const x = (rand(k * 5 + 11) * 2 - 1) * 1050;
-    const z = coastZ(x) - 52 - Math.pow(rand(k * 5 + 12), 1.3) * 1000;
+    const x = ISLAND.cx + (rand(k * 5 + 11) * 2 - 1) * ISLAND.A;
+    const z = ISLAND.cz + (rand(k * 5 + 12) * 2 - 1) * ISLAND.B;
     const d = coastZ(x) - z;
     const ds = Math.hypot(x, z + 5);
-    if (d < 52 || inSite(x, z) || ds < 150) continue;
+    if (d < 52 || inSite(x, z) || ds < 110 || z > 55 || !insideIsland(x, z, 3)) continue;
     const y = heightAt(x, z);
     // smaller and lower close to the residences, fuller further up the slopes
     const near = THREE.MathUtils.smoothstep(ds, 150, 600);
@@ -91,7 +91,7 @@ export function buildRegion(mats: Mats, lowEnd: boolean): RegionResult {
   /* ---------- Rock outcrops on steep ground, ridges and the headland cliffs ---------- */
   const rockGeo = lobe(1, 1.25, 0.72, 1.1, 0, 0.25, 0, '#4f4840', '#a1937f', 131, 2, 0.42);
   const rockMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 });
-  const rockCount = lowEnd ? 320 : 760;
+  const rockCount = lowEnd ? 70 : 150;
   const rocks = new THREE.InstancedMesh(rockGeo, rockMat, rockCount);
   let ri = 0;
   const slopeAt = (x: number, z: number) => {
@@ -101,13 +101,13 @@ export function buildRegion(mats: Mats, lowEnd: boolean): RegionResult {
     return Math.hypot(dx, dz) / (2 * e);
   };
   for (let k = 0; ri < rockCount && k < rockCount * 12; k++) {
-    const x = (rand(k * 7 + 301) * 2 - 1) * (WORLD - 150);
-    const z = -WORLD + 150 + rand(k * 7 + 302) * (WORLD + 400);
+    const x = ISLAND.cx + (rand(k * 7 + 301) * 2 - 1) * ISLAND.A;
+    const z = ISLAND.cz + (rand(k * 7 + 302) * 2 - 1) * ISLAND.B;
     const d = coastZ(x) - z;
-    if (d < 8 || inSite(x, z) || Math.hypot(x, z) < 260) continue;
+    if (d < 70 || inSite(x, z) || Math.hypot(x, z) < 120 || !insideIsland(x, z, 4)) continue;
     const sl = slopeAt(x, z);
     const y = heightAt(x, z);
-    if (sl < 0.38 && y < 170 && rand(k + 5) > 0.06) continue; // mostly where the ground is steep or high
+    if (sl < 0.3 && y < 24 && rand(k + 5) > 0.1) continue; // mostly where the ground is steep or high
     const s1 = 2 + rand(k * 7 + 303) * (sl > 0.6 ? 9 : 5);
     m.compose(new THREE.Vector3(x, y - s1 * 0.25, z), q.setFromEuler(new THREE.Euler(rand(k) * 0.5, rand(k + 1) * 6.28, rand(k + 2) * 0.5)), new THREE.Vector3(s1 * (0.8 + rand(k + 3) * 0.6), s1 * (0.5 + rand(k + 4) * 0.5), s1));
     rocks.setMatrixAt(ri++, m);
@@ -122,7 +122,7 @@ export function buildRegion(mats: Mats, lowEnd: boolean): RegionResult {
   const cabin = new THREE.BoxGeometry(3, 1.4, 5).translate(0, 1.4, -1);
   const mast = new THREE.CylinderGeometry(0.12, 0.12, 14, 4).translate(0, 7, 1);
   const boatGeo = mergeGeometries([hull, cabin, mast])!;
-  const spots: [number, number, number][] = [[-260, 330, 0.4], [-120, 420, 1.1], [180, 360, -0.3], [320, 470, 0.8], [60, 560, 2.0], [-380, 520, -0.9]];
+  const spots: [number, number, number][] = [[-95, 190, 0.4], [80, 196, -0.6]];
   const boats = new THREE.InstancedMesh(boatGeo, mats.white, spots.length);
   const boatSlots: THREE.Matrix4[] = [];
   spots.forEach(([x, z, r], i) => {
@@ -138,8 +138,8 @@ export function buildRegion(mats: Mats, lowEnd: boolean): RegionResult {
   const landmarks: Landmark[] = [
     { id: 'home', title: 'Lumaral', time: 'The residences', pos: new THREE.Vector3(0, PLATEAU + 34, -6), home: true },
     { id: 'beach', title: 'The beach', time: '3 min walk', pos: at(-70, coastZ(-70) - 20, 4) },
-    { id: 'promenade', title: 'Seafront promenade', time: 'At the garden gate', pos: at(150, coastZ(150) - 52, 6) },
-    { id: 'hills', title: 'Hillside trails', time: '10 min walk', pos: at(-260, -420, 30) },
+    { id: 'promenade', title: 'Seafront promenade', time: 'At the garden gate', pos: at(120, coastZ(120) - 52, 6) },
+    { id: 'hills', title: 'Hillside trails', time: '10 min walk', pos: at(-120, -150, 14) },
   ];
 
   return { group, landmarks, boats, boatSlots };

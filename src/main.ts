@@ -232,23 +232,6 @@ function loadStills() {
   $$<HTMLImageElement>('img[data-src]').forEach((img) => (img.src = base + img.dataset.src!.replace(/^\//, '')));
 }
 
-/* ---------- Chapter rail: active chapter + scroll progress ---------- */
-const railLinks = $$<HTMLAnchorElement>('.rail a[data-ch]');
-const railFill = $('.rail-line i');
-const chapters = railLinks.map((a) => document.getElementById(a.dataset.ch!)!).filter(Boolean);
-let railTick = false;
-const updateRail = () => {
-  railTick = false;
-  const y = scrollY + innerHeight * 0.45;
-  let cur = chapters[0]?.id;
-  for (const el of chapters) if (el.offsetTop <= y) cur = el.id;
-  railLinks.forEach((a) => a.classList.toggle('on', a.dataset.ch === cur));
-  const max = document.documentElement.scrollHeight - innerHeight;
-  railFill.style.transform = `scaleY(${max > 0 ? Math.min(1, scrollY / max) : 0})`;
-};
-addEventListener('scroll', () => { if (!railTick) { railTick = true; requestAnimationFrame(updateRail); } }, { passive: true });
-updateRail();
-
 const intro = $('#intro');
 const enterBtn = $<HTMLButtonElement>('#enter');
 const enterLabel = $('.enter-label', intro);
@@ -294,7 +277,6 @@ if (html.classList.contains('no3d')) {
             $('#explore-btn').setAttribute('aria-pressed', String(on));
             // hidden chapter content must not stay keyboard-focusable while exploring
             ($('#main') as HTMLElement & { inert: boolean }).inert = on;
-            ($('.rail') as HTMLElement & { inert: boolean }).inert = on;
             if (on) $<HTMLButtonElement>('#explore-exit').focus({ preventScroll: true });
             else $<HTMLButtonElement>('#explore-btn').focus({ preventScroll: true });
           },

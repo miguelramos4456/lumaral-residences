@@ -1,5 +1,4 @@
-@font-face { font-family: 'Instrument Serif'; src: url('/fonts/instrument-400.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; }
-@font-face { font-family: 'Instrument Serif'; src: url('/fonts/instrument-400i.woff2') format('woff2'); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: 'Marcellus'; src: url('/fonts/marcellus-400.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; }
 @font-face { font-family: 'Manrope'; src: url('/fonts/manrope.woff2') format('woff2'); font-weight: 200 800; font-display: swap; }
 /* Metric-matched fallbacks keep layout stable while the web fonts arrive (CLS). */
 @font-face { font-family: 'Serif Fallback'; src: local('Georgia'), local('Times New Roman'); size-adjust: 92%; ascent-override: 98%; }
@@ -27,7 +26,7 @@
   --sold: #a95a50;
   --plan-line: #8d7e6a; --plan-wall: #0e1b22; --plan-day: #fbf7f0; --plan-night: #f1e7d8; --plan-wet: #e3ecef;
   --plan-glass: #3a7f93; --plan-terrace: #f4ebdc; --plan-hatch: #dccbb0;
-  --serif: 'Instrument Serif', 'Serif Fallback', Georgia, serif;
+  --serif: 'Marcellus', 'Serif Fallback', Georgia, serif;
   --sans: 'Manrope', 'Manrope Fallback', system-ui, sans-serif;
   --r: 18px;
   --gutter: clamp(16px, 4vw, 64px);
@@ -46,11 +45,11 @@ html.is-loading body { overflow: hidden; }
 img { display: block; max-width: 100%; height: auto; }
 a { color: inherit; }
 button, input, select { font: inherit; color: inherit; }
-h1, h2, h3 { font-family: var(--serif); font-weight: 400; line-height: 0.98; letter-spacing: -0.022em; margin: 0 0 0.42em; text-wrap: balance; }
-h1 { font-size: clamp(3.1rem, 7.8vw, 7.6rem); }
+h1, h2, h3 { font-family: var(--serif); font-weight: 400; line-height: 1.04; letter-spacing: -0.01em; margin: 0 0 0.42em; text-wrap: balance; }
+h1 { font-size: clamp(2.7rem, 6.4vw, 6.2rem); }
 h2 { font-size: clamp(2.2rem, 3.8vw, 3.5rem); }
 h3 { font-size: clamp(1.8rem, 2.5vw, 2.35rem); }
-h1 em, h2 em { font-style: italic; color: var(--paper-2); }
+h1 em, h2 em { font-style: normal; color: var(--accent-hi); }
 p { margin: 0 0 1em; }
 sup { font-size: 0.55em; }
 
@@ -138,7 +137,7 @@ html.is-ready .intro-inner { opacity: 0; transform: translateY(-40px); }
 .im-wave-2 { animation-delay: 0.95s; opacity: 0.6; }
 @keyframes draw { to { stroke-dashoffset: 0; } }
 .intro-word { font-family: var(--serif); font-size: clamp(3rem, 8vw, 5.6rem); letter-spacing: 0.26em; text-transform: uppercase; margin: 0 0 0.9rem 0.26em; line-height: 1; height: 1em; overflow: visible; animation: rise 1.6s var(--ease) 0.3s both; }
-.intro-sub { font-family: var(--serif); font-style: italic; font-size: clamp(1.1rem, 1.6vw, 1.35rem); line-height: 1.4; height: 1.4em; white-space: nowrap; color: rgba(244, 238, 228, 0.72); margin: 0; animation: rise 1.6s var(--ease) 0.5s both; }
+.intro-sub { font-family: var(--serif); font-style: normal; letter-spacing: 0.04em; font-size: clamp(1.1rem, 1.6vw, 1.35rem); line-height: 1.4; height: 1.4em; white-space: nowrap; color: rgba(244, 238, 228, 0.72); margin: 0; animation: rise 1.6s var(--ease) 0.5s both; }
 @keyframes rise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
 
 /* Enter button: a glass pill that becomes its own progress bar while the scene loads */
@@ -163,17 +162,6 @@ html.is-loading .enter-icon { opacity: 0; transform: scale(0.6); }
 .nojs-enter { display: none; }
 html.no3d .nojs-enter { display: inline-flex; }
 
-/* ---------- Chapter rail ---------- */
-.rail { position: fixed; right: calc(var(--gutter) * 0.6); top: 50%; transform: translateY(-50%); z-index: 25; display: flex; flex-direction: column; gap: 14px; padding-left: 14px; }
-.rail-line { position: absolute; left: 0; top: 4px; bottom: 4px; width: 1px; background: var(--line); }
-.rail-line i { position: absolute; inset: 0; background: var(--accent-hi); transform-origin: top; transform: scaleY(0); }
-.rail a { display: flex; align-items: center; gap: 10px; text-decoration: none; font-size: 0.7rem; letter-spacing: 0.16em; text-transform: uppercase; color: var(--mute); transition: color 0.3s; }
-.rail a b { font-family: var(--serif); font-weight: 400; font-size: 1.05rem; letter-spacing: 0.02em; }
-.rail a span { opacity: 0; transform: translateX(-6px); transition: opacity 0.3s, transform 0.3s; }
-.rail a:hover span, .rail a.on span { opacity: 1; transform: none; }
-.rail a.on { color: var(--paper); }
-.rail a.on b { color: var(--accent-hi); }
-@media (max-width: 1100px) { .rail { display: none; } }
 
 /* ---------- Stage (3D) ---------- */
 #stage { position: fixed; inset: 0; z-index: 0; overflow: hidden; background: var(--ink); }
@@ -446,9 +434,9 @@ html.no3d .unit-list-wrap { max-height: 60vh; }
 .explore-hud[hidden] { display: none; }
 @keyframes hudIn { from { opacity: 0; transform: translate(-50%, 24px); } to { opacity: 1; transform: translate(-50%, 0); } }
 .eh-hint { font-size: 0.78rem; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-html.is-exploring main, html.is-exploring .rail { opacity: 0; pointer-events: none; transition: opacity 0.5s; }
+html.is-exploring main { opacity: 0; pointer-events: none; transition: opacity 0.5s; }
 html.is-exploring main * { pointer-events: none !important; }
-main, .rail { transition: opacity 0.5s; }
+main { transition: opacity 0.5s; }
 @media (max-width: 760px) {
   .explore-btn { display: none; }
   .info-card { left: 16px; right: 16px; width: auto; bottom: 16px; }
@@ -465,7 +453,7 @@ html.webgl.is-ready main [data-cam] .panel {
   transform: perspective(1200px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
   transition: clip-path 0.9s var(--ease), opacity 0.5s ease, visibility 0s linear 0.9s, transform 0.6s var(--ease);
 }
-html.webgl.is-ready main [data-cam] .panel.panel-right { left: auto; right: calc(var(--gutter) + 110px); clip-path: inset(0 0 0 100% round var(--r)); }
+html.webgl.is-ready main [data-cam] .panel.panel-right { left: auto; right: var(--gutter); clip-path: inset(0 0 0 100% round var(--r)); }
 html.webgl.is-ready main [data-cam] .panel.panel-form { left: 50%; right: auto; translate: -50% 0; clip-path: inset(100% 0 0 0 round var(--r)); }
 html.webgl.is-ready main [data-cam] .panel.is-shown {
   visibility: visible; opacity: 1; pointer-events: auto; clip-path: inset(0 0 0 0 round var(--r));

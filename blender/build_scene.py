@@ -193,6 +193,34 @@ for b in BUILDINGS:
                     g.box('dark', P, 0.08, oh, 0.16, x + jx, y + oh / 2, fz)
                 for i in range(1, 4):
                     g.box('dark', P, 0.055, oh - 0.1, 0.14, x - ow / 2 + i * ow / 4, y + (oh - 0.1) / 2 + 0.05, fz + 0.01)
+                # furnished room behind the glazing (seen through the semi-transparent glass in three.js)
+                rz0, rz1 = fz - 4.4, fz - 0.12
+                rw = UNIT_W - 0.8
+                v1 = (c * 7 + f * 3) % 4
+                g.box('wood', P, rw, 0.03, rz1 - rz0, x, y + 0.03, (rz0 + rz1) / 2)                    # timber floor
+                g.box('white', P, rw, FLOOR_H - 0.45, 0.12, x, y + (FLOOR_H - 0.45) / 2, rz0)           # back wall
+                for sxx in (-1, 1):
+                    g.box('white', P, 0.12, FLOOR_H - 0.45, rz1 - rz0, x + sxx * rw / 2, y + (FLOOR_H - 0.45) / 2, (rz0 + rz1) / 2)
+                cs = 1 if v1 % 2 else -1                                                               # curtains drawn to one side
+                g.box('canvas', P, 1.7, FLOOR_H - 0.55, 0.06, x + cs * (rw / 2 - 1.0), y + (FLOOR_H - 0.55) / 2 + 0.05, rz1 - 0.18)
+                g.box('canvas', P, 0.7, FLOOR_H - 0.55, 0.06, x - cs * (rw / 2 - 0.5), y + (FLOOR_H - 0.55) / 2 + 0.05, rz1 - 0.18)
+                if v1 < 3:                                                                             # living: sofa, table, lamp, rug, art
+                    sx0 = x - cs * 1.4
+                    g.box('stone', P, 2.6, 0.42, 0.95, sx0, y + 0.24, rz0 + 0.65)
+                    g.box('stone', P, 2.6, 0.5, 0.22, sx0, y + 0.62, rz0 + 0.24)
+                    g.box('terra', P, 0.5, 0.36, 0.14, sx0 - 0.7, y + 0.62, rz0 + 0.42)
+                    g.box('canvas', P, 3.2, 0.015, 2.1, sx0, y + 0.05, rz0 + 1.9)
+                    g.box('wood', P, 1.1, 0.32, 0.6, sx0, y + 0.2, rz0 + 1.9)
+                    g.cyl('metal', P, 0.025, 1.6, sx0 + 1.75, y + 0.8, rz0 + 0.45, seg=6)
+                    g.cyl('lamp', P, 0.22, 0.3, sx0 + 1.75, y + 1.7, rz0 + 0.45, seg=12, r2=0.15)
+                    g.box('terra', P, 1.2, 0.8, 0.04, sx0, y + 1.75, rz0 + 0.08)
+                else:                                                                                  # dining: table + chairs + pendant
+                    g.box('wood', P, 2.0, 0.05, 0.95, x, y + 0.75, rz0 + 1.8)
+                    for lx in (-0.75, 0.75):
+                        g.box('wood', P, 0.06, 0.73, 0.06, x + lx, y + 0.37, rz0 + 1.8)
+                        for lz in (-0.75, 0.75):
+                            g.box('stone', P, 0.45, 0.45, 0.45, x + lx, y + 0.24, rz0 + 1.8 + lz)
+                    g.cyl('lamp', P, 0.3, 0.2, x, y + FLOOR_H - 1.0, rz0 + 1.8, seg=14, r2=0.12)
                 # a planter with clipped shrubs on every terrace, a lounge chair pair on some
                 side = 1 if (c + f) % 2 else -1
                 g.box('stone', P, 1.6, 0.5, 0.5, x + side * 3.6, y + 0.25, D / 2 + Td - 0.5)
