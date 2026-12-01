@@ -136,8 +136,8 @@ html.is-ready .intro-inner { opacity: 0; transform: translateY(-40px); }
 .im-wave { stroke: var(--paper); stroke-width: 2; stroke-dasharray: 60; stroke-dashoffset: 60; animation: draw 1.4s var(--ease) 0.7s forwards; }
 .im-wave-2 { animation-delay: 0.95s; opacity: 0.6; }
 @keyframes draw { to { stroke-dashoffset: 0; } }
-.intro-word { font-family: var(--serif); font-size: clamp(3rem, 8vw, 5.6rem); letter-spacing: 0.26em; text-transform: uppercase; margin: 0 0 0.9rem 0.26em; line-height: 1; animation: rise 1.6s var(--ease) 0.3s both; }
-.intro-sub { font-family: var(--serif); font-style: italic; font-size: clamp(1.1rem, 1.6vw, 1.35rem); color: rgba(244, 238, 228, 0.72); margin: 0; animation: rise 1.6s var(--ease) 0.5s both; }
+.intro-word { font-family: var(--serif); font-size: clamp(3rem, 8vw, 5.6rem); letter-spacing: 0.26em; text-transform: uppercase; margin: 0 0 0.9rem 0.26em; line-height: 1; height: 1em; overflow: visible; animation: rise 1.6s var(--ease) 0.3s both; }
+.intro-sub { font-family: var(--serif); font-style: italic; font-size: clamp(1.1rem, 1.6vw, 1.35rem); line-height: 1.4; height: 1.4em; white-space: nowrap; color: rgba(244, 238, 228, 0.72); margin: 0; animation: rise 1.6s var(--ease) 0.5s both; }
 @keyframes rise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
 
 /* Enter button: a glass pill that becomes its own progress bar while the scene loads */

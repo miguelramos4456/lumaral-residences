@@ -21,8 +21,9 @@
   <script>
     /* Decide the experience before first paint: no-WebGL or reduced-motion visitors get stills + list view. */
     (function () {
-      var d = document.documentElement, ok = false;
-      try { var c = document.createElement('canvas'); ok = !!(window.WebGLRenderingContext && (c.getContext('webgl2') || c.getContext('webgl'))); } catch (e) {}
+      // cheap capability check (no context creation before first paint); if WebGL later fails to start,
+      // the app falls back to the stills and the unit list automatically
+      var d = document.documentElement, ok = !!(window.WebGL2RenderingContext || window.WebGLRenderingContext);
       var rm = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
       var force = /[?&]3d=1/.test(location.search);
       d.className += (ok && (!rm || force)) ? ' js webgl' : ' js no3d' + (ok ? ' can3d' : '');
