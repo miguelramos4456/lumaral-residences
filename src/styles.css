@@ -485,3 +485,37 @@ html.webgl.is-ready main [data-cam] .panel.is-shown > h2, html.webgl.is-ready ma
 @media (prefers-reduced-motion: reduce) {
   html.webgl.is-ready main [data-cam] .panel, html.webgl.is-ready main [data-cam] .panel > *, html.webgl.is-ready main [data-cam] .panel .w > span { transition: none !important; filter: none !important; }
 }
+
+/* ---------- Viewpoint strip + compass (homes chapter) ---------- */
+.stations {
+  position: fixed; z-index: 30; left: var(--gutter); bottom: clamp(16px, 3vh, 28px);
+  display: flex; align-items: center; gap: 8px; padding: 8px; border-radius: 16px;
+  background: rgba(12, 22, 28, 0.82); border: 1px solid var(--line); animation: stIn 0.7s var(--ease) both;
+}
+.stations[hidden], .compass[hidden] { display: none; }
+@keyframes stIn { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
+.st-item { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 0; border: 0; background: none; cursor: pointer; color: var(--mute); font-size: 0.68rem; letter-spacing: 0.1em; text-transform: uppercase; }
+.st-item img { width: 92px; height: 58px; object-fit: cover; border-radius: 9px; outline: 2px solid transparent; outline-offset: 2px; transition: outline-color 0.3s, filter 0.3s; filter: saturate(0.75) brightness(0.85); }
+.st-item:hover img { filter: none; }
+.st-item[aria-pressed='true'] { color: var(--paper); }
+.st-item[aria-pressed='true'] img { outline-color: var(--accent-hi); filter: none; }
+.st-arrow { display: grid; place-items: center; width: 34px; height: 58px; align-self: flex-start; border-radius: 9px; border: 1px solid var(--line); background: none; cursor: pointer; }
+.st-arrow:hover { border-color: rgba(244, 238, 228, 0.5); }
+.st-arrow svg { width: 16px; height: 16px; fill: none; stroke: var(--paper); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.compass {
+  position: fixed; z-index: 30; left: calc(var(--gutter) + 512px); bottom: clamp(16px, 3vh, 28px); width: 56px; height: 56px; padding: 4px;
+  border-radius: 50%; border: 1px solid var(--line); background: rgba(12, 22, 28, 0.82); cursor: pointer; animation: stIn 0.7s var(--ease) both;
+}
+.compass svg { width: 100%; height: 100%; overflow: visible; }
+.compass circle { fill: none; stroke: rgba(244, 238, 228, 0.25); }
+.cmp-needle { transform-origin: 24px 24px; transition: transform 0.15s linear; }
+.cmp-n { fill: var(--accent-hi); }
+.cmp-s { fill: rgba(244, 238, 228, 0.55); }
+.compass text { fill: var(--paper); font: 600 7px var(--sans); text-anchor: middle; }
+@media (max-width: 760px) {
+  .stations { top: calc(var(--head-h) + 8px); bottom: auto; left: 12px; right: 12px; justify-content: space-between; padding: 6px; }
+  .st-item img { display: none; }
+  .st-item { padding: 8px 6px; font-size: 0.62rem; }
+  .st-arrow { height: 32px; width: 30px; align-self: center; }
+  .compass { display: none; }
+}

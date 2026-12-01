@@ -8,6 +8,7 @@ import { createInteract, type Hotspot, type BuildingHit } from './interact';
 import { PRESETS, clonePreset, lerpPreset, waterUniforms, skyUniforms, buildTerrain, makeSea, makeSky, PLATEAU, heightAt } from './env';
 import { makeMaterials, nextFrame } from './kit';
 import { buildBackdrop } from './backdrop';
+import { buildRoad } from './road';
 import { makeOlive } from './foliage2';
 import { buildBuildings, STATUS_COLOR } from './buildings';
 import { buildSite } from './site';
@@ -22,6 +23,19 @@ gsap.registerPlugin(ScrollTrigger);
 type V3 = THREE.Vector3;
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
+/* Camera moves are interpolated in spherical coordinates around the look-at point, so the camera
+   arcs around the buildings like a drone instead of travelling in straight lines through them. */
+interface Sph { lr: number; th: number; ph: number }
+const toSph = (p: THREE.Vector3, t: THREE.Vector3): Sph => {
+  const dx = p.x - t.x, dy = p.y - t.y, dz = p.z - t.z;
+  const r = Math.max(Math.hypot(dx, dy, dz), 0.01);
+  return { lr: Math.log(r), th: Math.atan2(dx, dz), ph: Math.acos(Math.min(1, Math.max(-1, dy / r))) };
+};
+const fromSph = (out: THREE.Vector3, t: THREE.Vector3, lr: number, th: number, ph: number) => {
+  const r = Math.exp(lr);
+  return out.set(t.x + r * Math.sin(ph) * Math.sin(th), t.y + r * Math.cos(ph), t.z + r * Math.sin(ph) * Math.cos(th));
+};
+const wrapTo = (a: number, ref: number) => ref + Math.atan2(Math.sin(a - ref), Math.cos(a - ref));
 interface Pose { p: V3; t: V3; fit?: number; off?: [number, number]; offM?: [number, number] }
 
 /* Motion language: slow, weighty, cinematic. */
@@ -122,6 +136,7 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
   let interiorEvening: (t: number) => void = () => {};
   const lampGlowFns: (() => void)[] = [];
   let backdropLight: (t: number, haze: THREE.Color, sunDir: THREE.Vector3) => void = () => {};
+  let roadUpdate: (dt: number) => void = () => {};
   const lmMix = { value: 1 };
   const lmScale = { value: +(params.get('lms') || 1.7) };
   const evening = { value: 0 };
@@ -233,6 +248,11 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
   await nextFrame();
   const site = buildSite(mats, lowEnd);
   scene.add(site.group);
+  const parked = site.group.getObjectByName('cars') as THREE.InstancedMesh | undefined;
+  const road = buildRoad(mats.asphalt, parked?.geometry ?? null, (parked?.material as THREE.Material) ?? null, lowEnd);
+  scene.add(road.group);
+  roadUpdate = road.update;
+  lampGlowFns.push(() => road.setEvening(evening.value / 0.9));
   // gentle wind in every plant species (tips move more than trunks; gusts vary across the site)
   const windify = (mat: THREE.Material, key: string) => {
     const prev = mat.onBeforeCompile;
@@ -428,6 +448,15 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
     // final chapter: a penthouse terrace looking out over the bay at sunset
     register: { p: regEye, t: regEye.clone().add(v(-62, -9, 100)), off: [0, 0], offM: [0, 0] },
   };
+  /* Viewpoints around the development (like the zone strip of an aerial sales viewer): fixed drone
+     positions the visitor can step between; the camera arcs from one to the next. */
+  const STATION_C = v(0, PLATEAU + 7, -8);
+  const STATIONS = [
+    { id: 'south', th: 0.2 }, { id: 'east', th: Math.PI * 0.52 }, { id: 'north', th: Math.PI * 0.96 }, { id: 'west', th: -Math.PI * 0.5 },
+  ];
+  STATIONS.forEach((st0) => {
+    poses['st-' + st0.id] = { p: fromSph(new THREE.Vector3(), STATION_C, Math.log(150), st0.th, 1.08), t: STATION_C.clone(), fit: 175, off: [-0.17, 0], offM: [0, -0.3] };
+  });
   const isMobile = () => innerWidth < 761;
   const fitted = (pose: Pose, out: { p: V3; t: V3 }) => {
     out.t.copy(pose.t);
@@ -452,7 +481,7 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
     gsap.ticker.lagSmoothing(0);
     document.documentElement.classList.add('lenis-on');
   }
-  const proxy = { px: 0, py: 0, pz: 0, tx: 0, ty: 0, tz: 0, ox: 0, oy: 0 };
+  const proxy = { tx: 0, ty: 0, tz: 0, lr: 0, th: 0, ph: 1, ox: 0, oy: 0 };
   const poseVals = (name: string, drift = 0) => {
     const pose = poses[name];
     const f = fitted(pose, { p: new THREE.Vector3(), t: new THREE.Vector3() });
@@ -463,7 +492,8 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
       f.p.copy(f.t).add(off);
     }
     const o = (isMobile() ? pose.offM : pose.off) ?? [0, 0];
-    return { px: f.p.x, py: f.p.y, pz: f.p.z, tx: f.t.x, ty: f.t.y, tz: f.t.z, ox: o[0], oy: o[1] };
+    const sph = toSph(f.p, f.t);
+    return { tx: f.t.x, ty: f.t.y, tz: f.t.z, lr: sph.lr, th: sph.th, ph: sph.ph, ox: o[0], oy: o[1] };
   };
   interface Stop { name: string; el: HTMLElement; top: number; h: number }
   let stops: Stop[] = [];
@@ -481,17 +511,24 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
     Object.assign(proxy, poseVals(stops[0].name));
     tl = gsap.timeline({ paused: true });
     let prevEnd = 0;
+    let lastTh = proxy.th; // azimuth unwrapped along the path so every move takes the short way round
     stops.forEach((s, i) => {
       let holdStart = 0;
       if (i > 0) {
         // long, eased transitions that start as the next chapter enters the screen
         const start = Math.max(prevEnd, s.top - vh * 1.1);
         const end = Math.max(start + 1, s.top + vh * 0.05);
-        tl!.to(proxy, { ...poseVals(s.name), duration: end - start, ease: 'sine.inOut' }, start);
+        const pv = poseVals(s.name);
+        pv.th = lastTh = wrapTo(pv.th, lastTh);
+        tl!.to(proxy, { ...pv, duration: end - start, ease: 'sine.inOut' }, start);
         holdStart = end;
       }
       const holdEnd = s.top + s.h - vh;
-      if (holdEnd > holdStart + 1) tl!.to(proxy, { ...poseVals(s.name, 1), duration: holdEnd - holdStart, ease: 'none' }, holdStart);
+      if (holdEnd > holdStart + 1) {
+        const dv = poseVals(s.name, 1);
+        dv.th = lastTh = wrapTo(dv.th, lastTh);
+        tl!.to(proxy, { ...dv, duration: holdEnd - holdStart, ease: 'none' }, holdStart);
+      }
       prevEnd = Math.max(holdEnd, holdStart);
     });
     tl.set({}, {}, maxScroll);
@@ -507,25 +544,43 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
   let selected = -1;
   let hovered = -1;
   let filter = 'all';
+  let bfilter = 'all';
+  let station = -1;
   const look = { yaw: 0, pitch: 0, gy: 0, gp: 0, sy: 0, sp: 0 };
   const roomById = (id: RoomId) => interior.rooms.find((r) => r.id === id)!;
   const toWorld = (p: V3) => interior.group.localToWorld(p.clone());
   const sp = new THREE.Vector3(), st = new THREE.Vector3();
 
-  const flyTo = (p: V3, t: V3, dur = DUR_FLY) => {
+  let flyTween: gsap.core.Tween | null = null;
+  const flyTo = (p: V3, t: V3, dur = DUR_FLY, arc = true) => {
     if (ov.blend < 0.01) {
       ov.p.copy(camera.position);
       ov.t.copy(st);
     }
-    gsap.to(ov.p, { x: p.x, y: p.y, z: p.z, duration: dur, ease: EASE_FLY, overwrite: true });
-    gsap.to(ov.t, { x: t.x, y: t.y, z: t.z, duration: dur, ease: EASE_FLY, overwrite: true });
+    const p0 = ov.p.clone(), t0 = ov.t.clone();
+    const a = toSph(p0, t0), b = toSph(p, t);
+    b.th = wrapTo(b.th, a.th);
+    const travel = t0.distanceTo(t) + Math.abs(Math.exp(a.lr) - Math.exp(b.lr)) + Math.abs(b.th - a.th) * Math.exp(a.lr);
+    const lift = Math.min(0.28, travel / 600); // longer moves rise a little mid-flight
+    const k = { u: 0 };
+    flyTween?.kill();
+    flyTween = gsap.to(k, {
+      u: 1, duration: dur, ease: EASE_FLY,
+      onUpdate: () => {
+        const u = k.u;
+        ov.t.lerpVectors(t0, t, u);
+        if (!arc) { ov.p.lerpVectors(p0, p, u); return; }
+        const bump = Math.sin(Math.PI * u) * lift;
+        fromSph(ov.p, ov.t, a.lr + (b.lr - a.lr) * u + bump, a.th + (b.th - a.th) * u, Math.max(0.12, a.ph + (b.ph - a.ph) * u - bump * 0.35));
+      },
+    });
     gsap.to(ov, { blend: 1, duration: dur * 0.75, ease: 'sine.inOut', overwrite: true });
   };
   const release = (dur = 2.4) => gsap.to(ov, { blend: 0, duration: dur, ease: 'sine.inOut', overwrite: true });
 
   const recolor = () => {
     UNITS.forEach((u, i) => {
-      const match = filter === 'all' || String(u.type.beds) === filter;
+      const match = (filter === 'all' || String(u.type.beds) === filter) && (bfilter === 'all' || u.building === bfilter);
       const c = (match ? STATUS_COLOR[u.status] : STATUS_COLOR.muted).clone();
       if (i === hovered && match) c.lerp(new THREE.Color('#ffffff'), 0.35);
       if (i === selected) c.lerp(new THREE.Color('#ffffff'), 0.5);
@@ -538,7 +593,10 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
     if (!id) {
       selected = -1;
       recolor();
-      if (camMode === 'unit') { camMode = 'scroll'; release(); }
+      if (camMode === 'unit') {
+        // back to the viewpoint the visitor chose, or back to the scroll path
+        if (station >= 0) goStation(station); else { camMode = 'scroll'; release(); }
+      }
       return;
     }
     const s = slotOf(id);
@@ -551,6 +609,15 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
     const p = s.facade.clone().addScaledVector(s.normal, dist).addScaledVector(side, isMobile() ? 0 : -9).add(v(0, 5, 0));
     const t = s.facade.clone().addScaledVector(side, isMobile() ? 0 : -6).add(v(0, isMobile() ? -5 : 0, 0));
     flyTo(p, t);
+  };
+
+  const goStation = (i: number) => {
+    if (camMode === 'interior') exitInterior(false);
+    station = (i + STATIONS.length) % STATIONS.length;
+    camMode = 'unit';
+    const f = fitted(poses['st-' + STATIONS[station].id], { p: new THREE.Vector3(), t: new THREE.Vector3() });
+    flyTo(f.p, f.t, DUR_FLY + 0.4);
+    hooks.onStation?.(station);
   };
 
   let orientationOn = false;
@@ -578,7 +645,7 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
     const r = roomById(id);
     gsap.to(look, { yaw: 0, pitch: 0, duration: dur * 0.6, ease: 'sine.inOut', overwrite: true });
     gyroBase = null;
-    flyTo(toWorld(r.eye), toWorld(r.lookAt), dur);
+    flyTo(toWorld(r.eye), toWorld(r.lookAt), dur, false);
     hotspots.forEach((h) => (h.hidden = h.dataset.room === id));
   };
   const enterInterior = () => {
@@ -631,9 +698,11 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
   /* ------------------------------ Interactive scene: 3D pins, building hover, explore mode ------------------------------ */
   const Y0 = PLATEAU;
   const hotspotsData: Hotspot[] = [
-    { id: 'bld-A', title: 'Casa Poniente', subtitle: '16 homes · sunset side', position: v(-50, Y0 + 19, -2), kind: 'building' },
-    { id: 'bld-B', title: 'Casa Centro', subtitle: '12 homes · central', position: v(0, Y0 + 19, -14), kind: 'building' },
-    { id: 'bld-C', title: 'Casa Levante', subtitle: '12 homes · sunrise side', position: v(50, Y0 + 16, -2), kind: 'building' },
+    ...BUILDINGS.map((b): Hotspot => {
+      const homes = UNITS.filter((u) => u.building === b.id);
+      const avail = homes.filter((u) => u.status === 'available').length;
+      return { id: 'bld-' + b.id, title: b.name, subtitle: `${avail} of ${homes.length} homes available`, position: v(b.x, Y0 + PLINTH + b.floors * FLOOR_H + 4.5, b.z), kind: 'building' };
+    }),
     { id: 'pool', title: 'Pool & sun deck', subtitle: '25 m · facing the sea', position: v(0, Y0 + 3, 20), kind: 'amenity' },
     { id: 'gardens', title: 'Gardens', subtitle: 'Olives, lavender, palms', position: v(-48, Y0 + 4, 38), kind: 'amenity' },
     { id: 'gym', title: 'Gym pavilion', subtitle: 'Opens onto the garden', position: v(36, Y0 + 6, 36), kind: 'amenity' },
@@ -673,6 +742,17 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
   };
   let poi: string | null = null;
   const openPoi = (id: string) => {
+    if (active === 'homes' && id.startsWith('bld-') && !interact.explore.active) {
+      bfilter = id.slice(4);
+      recolor();
+      hooks.onBuildingFilter?.(bfilter);
+      selectedBuilding = id;
+      refreshOutlines();
+      camMode = 'unit';
+      const bp = buildingPose(id);
+      flyTo(bp.p, bp.t);
+      return;
+    }
     if (interact.explore.active) interact.explore.exit();
     if (camMode === 'interior') exitInterior(false);
     poi = id;
@@ -742,6 +822,7 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
       if (i < 0) continue;
       const u = UNITS[i];
       if (filter !== 'all' && String(u.type.beds) !== filter) continue;
+      if (bfilter !== 'all' && u.building !== bfilter) continue;
       if (B.slots[i].facade.y - FLOOR_H / 2 > reveal.value) continue;
       return i;
     }
@@ -826,6 +907,7 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
   let frameAvg = 16;
   let frames = 0;
   const lookDir = new THREE.Vector3();
+  let lastYaw = 99;
   const tgt = new THREE.Vector3();
   const right = new THREE.Vector3();
   const upv = new THREE.Vector3();
@@ -843,7 +925,14 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
 
   const onSection = (name: string, prev: string) => {
     if (poi && !interact.explore.active) closePoi();
-    if (prev === 'homes' && camMode === 'unit') { focusUnit(null); hooks.onUnitPicked(null); }
+    if (prev === 'homes') {
+      station = -1;
+      hooks.onStation?.(-1);
+      selectedBuilding = null;
+      refreshOutlines();
+      if (camMode === 'unit') { focusUnit(null); hooks.onUnitPicked(null); }
+    }
+    hooks.onChapter?.(name);
     if (prev === 'inside' && camMode === 'interior') exitInterior();
     if (name === 'register' && mode === 'day' && !shot) setLighting('sunset');
   };
@@ -855,6 +944,7 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
     if (covered) return;
     const t0 = performance.now();
     waterUniforms.uTime.value += dt;
+    roadUpdate(dt);
     skyUniforms.uTime.value += dt;
     sky.position.copy(camera.position);
     const y = scrollY;
@@ -872,8 +962,8 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
     }
 
     // scroll pose + overrides
-    sp.set(proxy.px, proxy.py, proxy.pz);
     st.set(proxy.tx, proxy.ty, proxy.tz);
+    fromSph(sp, st, proxy.lr, proxy.th, proxy.ph);
     camera.position.copy(sp).lerp(ov.p, ov.blend);
     tgt.copy(st).lerp(ov.t, ov.blend);
     const exploring = interact.explore.active;
@@ -902,6 +992,9 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
       tgt.addScaledVector(right, mouse.sx * k * 0.25).addScaledVector(upv, -mouse.sy * k * 0.12);
     }
     camera.lookAt(tgt);
+    // compass: 0 when looking north (-Z), positive when turning east
+    const yaw = Math.atan2(tgt.x - camera.position.x, -(tgt.z - camera.position.z));
+    if (Math.abs(yaw - lastYaw) > 0.003) { lastYaw = yaw; hooks.onHeading?.(yaw); }
 
     // a wider lens indoors (~28 mm) so rooms read at their real proportions
     const baseFov = camMode === 'interior' ? 40 + 16 * ov.blend : 40;
@@ -938,11 +1031,11 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
     place(tip, hovered >= 0 ? B.slots[hovered].facade.clone().add(v(0, 2.2, 0)) : camera.position, hovered >= 0 && pickable);
 
     // the scene is the interface: pins on amenities/parking/buildings, building hover outside the picker
-    const pinSections = ['location', 'pool', 'gardens', 'gym', 'parking', 'garage']; // hero stays clean for the headline
+    const pinSections = ['location', 'pool', 'gardens', 'gym', 'parking', 'garage', 'homes']; // hero stays clean for the headline
     interact.update(dt, {
-      showPins: !shot && (exploring || (pinSections.includes(active) && camMode !== 'interior')),
+      showPins: !shot && (exploring || (pinSections.includes(active) && camMode !== 'interior' && !(active === 'homes' && selected >= 0))),
       pickBuildings: !shot && (exploring || active === 'hero' || active === 'location'),
-      kinds: exploring ? undefined : active === 'hero' || active === 'location' ? ['building', 'parking', 'amenity'] : ['amenity', 'parking'],
+      kinds: exploring ? undefined : active === 'homes' ? ['building'] : active === 'hero' || active === 'location' ? ['building', 'parking', 'amenity'] : ['amenity', 'parking'],
     });
 
     renderer.render(scene, camera);
@@ -1017,7 +1110,8 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
 
   const api: WorldApi = {
     focusUnit,
-    setFilter: (b) => { filter = b; recolor(); },
+    setFilter: (b, bld) => { filter = b; bfilter = bld; recolor(); },
+    station: (i) => goStation(i),
     enterInterior,
     exitInterior: () => exitInterior(),
     goRoom: (id) => { if (camMode !== 'interior') enterInterior(); goRoom(id as RoomId); },
@@ -1031,7 +1125,7 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
   const w = window as unknown as Record<string, unknown>;
   w.__world = {
     pose(name: string) { const s = poseVals(name); s.ox = 0; s.oy = 0; camMode = 'scroll'; Object.assign(proxy, s); ov.blend = 0; },
-    set(p: number[], t: number[]) { camMode = 'scroll'; Object.assign(proxy, { px: p[0], py: p[1], pz: p[2], tx: t[0], ty: t[1], tz: t[2], ox: 0, oy: 0 }); ov.blend = 0; },
+    set(p: number[], t: number[]) { camMode = 'scroll'; const sph = toSph(v(p[0], p[1], p[2]), v(t[0], t[1], t[2])); Object.assign(proxy, { tx: t[0], ty: t[1], tz: t[2], ...sph, ox: 0, oy: 0 }); ov.blend = 0; },
     room(id: RoomId) { camMode = 'interior'; const r = roomById(id); ov.p.copy(toWorld(r.eye)); ov.t.copy(toWorld(r.lookAt)); ov.blend = 1; look.yaw = look.pitch = look.sy = look.sp = 0; },
     light(m: 'day' | 'sunset', scrub = 0) { mode = m; light.t = m === 'sunset' ? 1 : 0; light.scrub = scrub; applyLight(true); bakeEnv(); },
     capture(type = 'image/webp', q = 0.82) { renderer.render(scene, camera); return canvas.toDataURL(type, q); },

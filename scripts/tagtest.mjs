@@ -1,0 +1,17 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ channel: 'chrome', headless: true, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
+const page = await b.newPage({ viewport: { width: 1440, height: 900 } });
+await page.goto(process.argv[2], { waitUntil: 'load' });
+await page.waitForTimeout(2500);
+await page.click('#enter');
+await page.waitForFunction(() => document.getElementById('stage').classList.contains('is-live'), null, { timeout: 90000 });
+await page.evaluate(() => { const el = document.getElementById('homes'); window.scrollTo(0, el.offsetTop + 200); });
+await page.waitForTimeout(3500);
+const before = await page.evaluate(() => document.querySelector('.filters[data-kind=bld] .is-on')?.textContent);
+const tags = await page.evaluate(() => Array.from(document.querySelectorAll('.pin--building.is-on')).map((e) => e.getAttribute('aria-label')));
+await page.evaluate(() => (document.querySelector('.pin--building.is-on'))?.click());
+await page.waitForTimeout(3500);
+const after = await page.evaluate(() => [document.querySelector('.filters[data-kind=bld] .is-on')?.textContent, document.querySelectorAll('#unit-rows tr:not([hidden])').length]);
+console.log('tags:', JSON.stringify(tags), '| filter before:', before, '| after:', JSON.stringify(after));
+await page.screenshot({ path: process.argv[3] });
+await b.close();

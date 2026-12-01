@@ -4,7 +4,8 @@ import { floorPlanSVG } from './ui/floorplan';
 
 export interface WorldApi {
   focusUnit(id: string | null): void;
-  setFilter(beds: string): void;
+  setFilter(beds: string, building: string): void;
+  station(i: number): void;
   enterInterior(): void;
   exitInterior(): void;
   goRoom(id: string): void;
@@ -20,6 +21,10 @@ export interface AppHooks {
   onLighting(mode: 'day' | 'sunset'): void;
   onProgress(p: number): void;
   onInfo?(id: string | null): void;
+  onStation?(i: number): void;
+  onHeading?(yaw: number): void;
+  onChapter?(name: string): void;
+  onBuildingFilter?(b: string): void;
   onExplore?(active: boolean): void;
 }
 
@@ -46,18 +51,33 @@ rows.addEventListener('click', (e) => {
   if (tr) pick(tr.dataset.id!, 'list');
 });
 
-$$('.filters .chip').forEach((b) =>
+let bfilter = 'all';
+const applyRowFilter = () => {
+  $$<HTMLTableRowElement>('#unit-rows tr').forEach((tr) => {
+    tr.hidden = (filter !== 'all' && tr.dataset.beds !== filter) || (bfilter !== 'all' && tr.dataset.id![0] !== bfilter);
+  });
+};
+const setChip = (group: string, value: string) => {
+  $$<HTMLButtonElement>(`.filters[data-kind="${group}"] .chip`).forEach((c) => {
+    const on = (c.dataset.v ?? c.dataset.beds) === value;
+    c.classList.toggle('is-on', on);
+    c.setAttribute('aria-pressed', String(on));
+  });
+};
+$$('.filters[data-kind="beds"] .chip').forEach((b) =>
   b.addEventListener('click', () => {
     filter = b.dataset.beds!;
-    $$('.filters .chip').forEach((c) => {
-      const on = c === b;
-      c.classList.toggle('is-on', on);
-      c.setAttribute('aria-pressed', String(on));
-    });
-    $$<HTMLTableRowElement>('#unit-rows tr').forEach((tr) => {
-      tr.hidden = filter !== 'all' && tr.dataset.beds !== filter;
-    });
-    world?.setFilter(filter);
+    setChip('beds', filter);
+    applyRowFilter();
+    world?.setFilter(filter, bfilter);
+  }),
+);
+$$('.filters[data-kind="bld"] .chip').forEach((b) =>
+  b.addEventListener('click', () => {
+    bfilter = b.dataset.v!;
+    setChip('bld', bfilter);
+    applyRowFilter();
+    world?.setFilter(filter, bfilter);
   }),
 );
 
@@ -234,6 +254,8 @@ function loadStills() {
 
 const intro = $('#intro');
 const enterBtn = $<HTMLButtonElement>('#enter');
+const needle = $<SVGGElement>('.cmp-needle');
+let currentStation = 0;
 const enterLabel = $('.enter-label', intro);
 const liftIntro = () => {
   html.classList.remove('is-loading');
@@ -271,6 +293,21 @@ if (html.classList.contains('no3d')) {
             $$('.lt-opt').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
           },
           onInfo: (id) => showInfo(id),
+          onStation: (i) => {
+            currentStation = i < 0 ? 0 : i;
+            $$<HTMLButtonElement>('.st-item').forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.st! === i)));
+          },
+          onHeading: (yaw) => { needle.style.transform = `rotate(${(-yaw * 180) / Math.PI}deg)`; },
+          onChapter: (name) => {
+            const on = name === 'homes';
+            $('#stations').hidden = !on;
+            $('#compass').hidden = !on;
+          },
+          onBuildingFilter: (bld) => {
+            bfilter = bld;
+            setChip('bld', bld);
+            applyRowFilter();
+          },
           onExplore: (on) => {
             html.classList.toggle('is-exploring', on);
             $('#explore-hud').hidden = !on;
@@ -301,7 +338,11 @@ if (html.classList.contains('no3d')) {
         $('#step-out').addEventListener('click', () => api.exitInterior());
         $$('#rooms [data-room]').forEach((b) => b.addEventListener('click', () => api.goRoom(b.dataset.room!)));
         if (selected) api.focusUnit(selected);
-        if (filter !== 'all') api.setFilter(filter);
+        if (filter !== 'all' || bfilter !== 'all') api.setFilter(filter, bfilter);
+        // viewpoint strip + compass
+        $$<HTMLButtonElement>('.st-item').forEach((b) => b.addEventListener('click', () => api.station(+b.dataset.st!)));
+        $$<HTMLButtonElement>('.st-arrow').forEach((b) => b.addEventListener('click', () => api.station(currentStation + +b.dataset.dir!)));
+        $('#compass').addEventListener('click', () => api.station(0));
       })
       .catch((err) => {
         console.error(err);

@@ -63,6 +63,18 @@
     <dl class="ic-stats"></dl>
     <div class="ic-actions"></div>
   </aside>
+  <!-- Viewpoints around the development + compass (homes chapter) -->
+  <nav class="stations" id="stations" aria-label="Viewpoints" hidden>
+    <button class="st-arrow" type="button" data-dir="-1" aria-label="Previous viewpoint"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <button class="st-item" type="button" data-st="0" aria-pressed="false"><img src="stills/st-south.webp" alt="" width="160" height="100" loading="lazy" /><span>Sea side</span></button>
+    <button class="st-item" type="button" data-st="1" aria-pressed="false"><img src="stills/st-east.webp" alt="" width="160" height="100" loading="lazy" /><span>Levante</span></button>
+    <button class="st-item" type="button" data-st="2" aria-pressed="false"><img src="stills/st-north.webp" alt="" width="160" height="100" loading="lazy" /><span>Hillside</span></button>
+    <button class="st-item" type="button" data-st="3" aria-pressed="false"><img src="stills/st-west.webp" alt="" width="160" height="100" loading="lazy" /><span>Poniente</span></button>
+    <button class="st-arrow" type="button" data-dir="1" aria-label="Next viewpoint"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+  </nav>
+  <button class="compass" id="compass" type="button" aria-label="Compass: return to the sea-side view" hidden>
+    <svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="22"/><g class="cmp-needle"><path class="cmp-n" d="M24 7l4.5 17h-9z"/><path class="cmp-s" d="M24 41l-4.5-17h9z"/><text x="24" y="5.2">N</text></g></svg>
+  </button>
   <div class="explore-hud" id="explore-hud" hidden>
     <span class="eh-hint">Drag to orbit &middot; Scroll or pinch to zoom &middot; Click a pin or a building</span>
     <button class="btn btn-accent btn-sm" type="button" id="explore-exit">Back to the tour</button>
@@ -139,7 +151,13 @@
             <li><i class="dot reserved"></i>Reserved</li>
             <li><i class="dot sold"></i>Sold</li>
           </ul>
-          <div class="filters" role="group" aria-label="Filter by bedrooms">
+          <div class="filters" data-kind="bld" role="group" aria-label="Filter by building">
+            <button type="button" class="chip is-on" data-v="all" aria-pressed="true">All buildings</button>
+            <button type="button" class="chip" data-v="A" aria-pressed="false">Poniente</button>
+            <button type="button" class="chip" data-v="B" aria-pressed="false">Centro</button>
+            <button type="button" class="chip" data-v="C" aria-pressed="false">Levante</button>
+          </div>
+          <div class="filters" data-kind="beds" role="group" aria-label="Filter by bedrooms">
             <button type="button" class="chip is-on" data-beds="all" aria-pressed="true">All</button>
             <button type="button" class="chip" data-beds="1" aria-pressed="false">1 bed</button>
             <button type="button" class="chip" data-beds="2" aria-pressed="false">2 bed</button>

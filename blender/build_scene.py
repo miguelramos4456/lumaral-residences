@@ -293,6 +293,16 @@ for (w, d, x, z) in ((176, 0.5, 0, 64), (176, 0.5, 0, -64), (0.5, 128, 88, 0), (
             s.box('render', I, ww, 1.0, 0.5, xx, Y + 0.5, z)
             s.box('stone', I, ww + 0.1, 0.08, 0.62, xx, Y + 1.04, z)
         continue
+    if z == -64:
+        # entrance gate in the north wall for the access road (x -34..-18), with stone pillars
+        for x0, x1 in ((-88, -34), (-18, 88)):
+            s.box('render', I, x1 - x0, 1.0, 0.5, (x0 + x1) / 2, Y + 0.5, z)
+            s.box('stone', I, x1 - x0 + 0.1, 0.08, 0.62, (x0 + x1) / 2, Y + 1.04, z)
+        for px in (-34.4, -17.6):
+            s.box('render', I, 1.0, 2.6, 1.0, px, Y + 1.3, z)
+            s.box('stone', I, 1.15, 0.12, 1.15, px, Y + 2.66, z)
+            s.cyl('lamp', I, 0.18, 0.3, px, Y + 2.9, z, seg=12)
+        continue
     s.box('render', I, w, 1.0, d, x, Y + 0.5, z)
     s.box('stone', I, w + 0.1, 0.08, d + 0.12, x, Y + 1.04, z)
 

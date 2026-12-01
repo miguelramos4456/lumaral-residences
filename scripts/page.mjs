@@ -28,6 +28,8 @@ for (const st of steps) {
   if (action === 'inside') { await page.click('#step-inside'); await page.waitForTimeout(3000); }
   if (action === 'day') { await page.click('.lt-opt[data-mode=day]'); await page.waitForTimeout(4500); }
   if (action === 'explore') { await page.click('#hero-explore'); await page.waitForTimeout(3500); }
+  if (action === 'station') { await page.click('.st-item[data-st="2"]'); await page.waitForTimeout(4200); }
+  if (action === 'bldtag') { await page.locator('.pin--building.is-on').first().click({ force: true }); await page.waitForTimeout(3800); }
   if (action === 'pin') { await page.locator('.pin.is-on').first().click({ force: true }); await page.waitForTimeout(3500); }
   await page.screenshot({ path: `${out}/${w}-${String(i++).padStart(2, '0')}-${sel.replace(/[^a-z]/g, '')}${action ? '-' + action : ''}.png` });
 }

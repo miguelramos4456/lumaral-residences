@@ -1,0 +1,26 @@
+import { chromium } from 'playwright';
+import fs from 'node:fs';
+const [url, out] = process.argv.slice(2);
+fs.mkdirSync(out, { recursive: true });
+const b = await chromium.launch({ channel: 'chrome', headless: true, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'] });
+const page = await b.newPage({ viewport: { width: 1440, height: 900 } });
+const vids = [];
+page.on('request', (r) => { if (/\.mp4/.test(r.url())) vids.push(((Date.now() / 1000) | 0) + ' ' + r.url().split('/').pop()); });
+await page.goto(url, { waitUntil: 'networkidle', timeout: 90000 }).catch(() => {});
+await page.waitForTimeout(3000);
+await page.getByText(/sprawd/i).first().click().catch((e) => console.log('no button', e.message));
+await page.waitForTimeout(6000);
+await page.screenshot({ path: `${out}/10-viewer.png` });
+const shot = async (n) => page.screenshot({ path: `${out}/${n}.png` });
+// try arrow / rotate controls
+const btns = await page.evaluate(() => Array.from(document.querySelectorAll('button, [role=button], a')).map((e) => (e.getAttribute('aria-label') || e.textContent || '').trim().slice(0, 40) + ' | ' + e.className.toString().slice(0, 60)).filter((s) => s.length > 3).slice(0, 80));
+console.log(btns.join('\n'));
+await page.mouse.move(720, 450); await page.mouse.down();
+for (let i = 0; i < 25; i++) await page.mouse.move(720 - i * 18, 450, { steps: 2 });
+await page.mouse.up();
+await page.waitForTimeout(500); await shot('11-drag-mid');
+await page.waitForTimeout(3500); await shot('12-drag-end');
+await page.mouse.move(700, 420); await page.waitForTimeout(1000); await shot('13-hover');
+await page.mouse.click(700, 420); await page.waitForTimeout(4500); await shot('14-click');
+fs.writeFileSync(`${out}/videos.txt`, vids.join('\n'));
+await b.close();

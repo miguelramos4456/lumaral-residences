@@ -110,13 +110,21 @@ export function buildSite(mats: Mats, lowEnd: boolean): SiteResult {
   for (let i = 0; i < 6; i++) kit.box('white', I, 0.4, 1.4, 0.3, parkC.x - 30 + i * 12, Y + 0.8, parkC.z - 9.4);
 
   // ---------------- Beach: loungers, parasols, a lifeguard post -------------
-  for (let i = 0; i < 14; i++) {
-    const x = -110 + i * 16 + (i % 3) * 2;
-    const z = coastZ(x) - 26 - (i % 2) * 6;
-    const y = heightAt(x, z);
-    addParasol(x, y, z, 0.9);
-    addLounger(x - 1, y, z + 1.2, Math.PI);
-    addLounger(x + 1, y, z + 1.2, Math.PI);
+  // natural clusters (a beach club in front of the gate, families scattered along the sand) rather than a grid;
+  // every set faces the water, with a little jitter in spacing, depth and angle
+  const jit = (k: number) => { const h = Math.sin(k * 91.7 + 13.1) * 43758.5453; return h - Math.floor(h) - 0.5; };
+  const clusters: [number, number][] = [[-96, 3], [-52, 2], [-8, 5], [44, 3], [92, 2], [134, 1]];
+  let k = 0;
+  for (const [cx, n] of clusters) {
+    for (let i = 0; i < n; i++, k++) {
+      const x = cx + (i - (n - 1) / 2) * 5.2 + jit(k) * 1.6;
+      const z = coastZ(x) - 24 - (i % 2) * 3.5 + jit(k + 40) * 2.5;
+      const y = heightAt(x, z);
+      const r = Math.PI + jit(k + 80) * 0.35;
+      addParasol(x, y, z, 0.85 + jit(k + 120) * 0.15);
+      addLounger(x - 1 + jit(k + 7) * 0.3, y, z + 1.2, r);
+      if (jit(k + 160) > -0.3) addLounger(x + 1 + jit(k + 9) * 0.3, y, z + 1.3, r + jit(k + 11) * 0.2);
+    }
   }
   // beach gate & steps
   kit.box('render', I, 8, 2.2, 0.6, 0, Y + 1.1, 64);
