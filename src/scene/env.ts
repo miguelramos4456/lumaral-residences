@@ -43,6 +43,11 @@ export function heightAt(x: number, z: number) {
   // gentle undulation close to the site
   const away = smooth(160, 320, Math.hypot(x * 0.8, (z + 10) * 1.1));
   h += away * smooth(50, 120, d) * 5 * noise(x * 0.012, z * 0.012);
+  // the development sits on a level platform: flatten the whole site footprint (incl. the car park
+  // behind the buildings) with a soft 70 m embankment into the hillside
+  const sx = Math.max(Math.abs(x) - 96, 0), sz = Math.max(-z - 72, 0);
+  const siteMask = 1 - smooth(0, 70, Math.hypot(sx, sz));
+  if (d > 48) h = THREE.MathUtils.lerp(h, PLATEAU, siteMask);
   return h;
 }
 

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const args = process.argv.slice(2);
-const flags = Object.fromEntries(args.filter((a) => a.startsWith('--')).map((a) => { const [k, v] = a.slice(2).split('='); return [k, v ?? true]; }));
+const flags = Object.fromEntries(args.filter((a) => a.startsWith('--')).map((a) => { const i = a.indexOf('='); return i < 0 ? [a.slice(2), true] : [a.slice(2, i), a.slice(i + 1)]; }));
 const [base, out, ...shots] = args.filter((a) => !a.startsWith('--'));
 const W = +(flags.w || 1600), H = +(flags.h || 1000);
 fs.mkdirSync(out, { recursive: true });

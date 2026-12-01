@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { PLATEAU, heightAt, coastZ, makePoolMaterial } from './env';
 import { Kit, M, type Mats } from './kit';
-import { palmGeometry, oliveGeometry, cypressGeometry, shrubGeometry, colorize } from './foliage';
+import { palmGeometry, oliveGeometry, cypressGeometry, shrubGeometry, colorize, ensureIndexed } from './foliage';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 
 const Y = PLATEAU;
 
@@ -219,11 +220,20 @@ export function buildSite(mats: Mats, lowEnd: boolean): SiteResult {
   }
 
   // cars under the canopies
+  // modern EV saloon: rounded body (paint colour comes from the instance colour), dark tinted glasshouse,
+  // wheels with silver rims, light bars front and rear
+  const wheel = (x: number, z: number) => [
+    colorize(new THREE.CylinderGeometry(0.36, 0.36, 0.26, 16).rotateZ(Math.PI / 2).translate(x, 0.36, z), '#141414'),
+    colorize(new THREE.CylinderGeometry(0.22, 0.22, 0.28, 12).rotateZ(Math.PI / 2).translate(x, 0.36, z), '#9aa0a6'),
+  ];
   const carGeo = mergeGeometries([
-    colorize(new THREE.BoxGeometry(1.8, 0.7, 4.2).translate(0, 0.55, 0), '#ffffff'),
-    colorize(new THREE.BoxGeometry(1.6, 0.55, 2.2).translate(0, 1.15, -0.2), '#c8d0d4'),
-  ])!;
-  const carMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4, metalness: 0.3 });
+    colorize(new RoundedBoxGeometry(1.86, 0.62, 4.5, 3, 0.18).translate(0, 0.62, 0), '#ffffff'),
+    colorize(new RoundedBoxGeometry(1.62, 0.52, 2.5, 3, 0.2).translate(0, 1.12, -0.15), '#1b2228'),
+    colorize(new THREE.BoxGeometry(1.5, 0.06, 0.05).translate(0, 0.78, 2.26), '#f4f1e6'),
+    colorize(new THREE.BoxGeometry(1.6, 0.07, 0.05).translate(0, 0.86, -2.26), '#8a1d1d'),
+    ...wheel(-0.86, 1.4), ...wheel(0.86, 1.4), ...wheel(-0.86, -1.42), ...wheel(0.86, -1.42),
+  ].map(ensureIndexed))!;
+  const carMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.28, metalness: 0.45, envMapIntensity: 1.3 });
   const cars = new THREE.InstancedMesh(carGeo, carMat, 16);
   const carCols = ['#e9e6df', '#2b2f33', '#8c99a3', '#5b6e7a', '#b8a58c', '#ffffff', '#3b4a5a', '#a33f2f'];
   let ci = 0;

@@ -33,7 +33,7 @@ export function buildRegion(mats: Mats, lowEnd: boolean): RegionResult {
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
-  const inSite = (x: number, z: number) => Math.abs(x) < 105 && z > -80 && z < 75;
+  const inSite = (x: number, z: number) => Math.abs(x) < 120 && z > -150 && z < 75; // keep the car-park approach clear
 
   /* ---------- Stone pines + dense maquis scrub over the hillside ---------- */
   const pineGeo = stonePineGeometry();

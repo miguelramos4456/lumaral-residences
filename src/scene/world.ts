@@ -3,7 +3,8 @@ import { gsap } from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import Lenis from 'lenis';
 import type { AppHooks, WorldApi } from '../main';
-import { UNITS, SHOW_UNIT_ID, STATUS_LABEL, fmtPrice, PLINTH, FLOOR_H } from '../data/units';
+import { UNITS, SHOW_UNIT_ID, STATUS_LABEL, fmtPrice, PLINTH, FLOOR_H, BUILDINGS, UNIT_W, BUILDING_D, TERRACE_D } from '../data/units';
+import { createInteract, type Hotspot, type BuildingHit } from './interact';
 import { PRESETS, clonePreset, lerpPreset, waterUniforms, skyUniforms, buildTerrain, makeSea, makeSky, PLATEAU } from './env';
 import { makeMaterials, nextFrame } from './kit';
 import { buildBuildings, STATUS_COLOR } from './buildings';
@@ -120,6 +121,8 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
   light.t = mode === 'sunset' ? 1 : 0;
   let interiorEvening: (t: number) => void = () => {};
   const lampGlowFns: (() => void)[] = [];
+  const lmMix = { value: 1 };
+  const lmScale = { value: +(params.get('lms') || 6) };
   const evening = { value: 0 };
   const glassGlow = { value: 0 };
   let lastShadow = 0;
@@ -148,7 +151,8 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
     scene.environmentIntensity = ENV.env * (1 + 0.3 * light.t);
     glassGlow.value = Math.pow(light.t, 2) * (0.6 + light.scrub * 0.9);
     interiorEvening(light.t);
-    evening.value = Math.pow(light.t, 1.5) * 2.2;
+    evening.value = Math.pow(light.t, 1.5) * 0.9;
+    lmMix.value = light.t;
     lampGlowFns.forEach((f) => f());
     const now = performance.now();
     if (force || now - lastShadow > 120) { renderer.shadowMap.needsUpdate = true; lastShadow = now; }
@@ -280,17 +284,49 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
       loader.setMeshoptDecoder(MeshoptDecoder);
       const base = import.meta.env.BASE_URL + 'scene/';
       const gltf = await loader.loadAsync(base + 'development.glb');
-      const aoRes = tier === 'high' ? '2k' : '1k';
-      const aoCache = new Map<string, THREE.Texture>();
-      const ao = (obj: string) => {
-        let t = aoCache.get(obj);
+      // Cycles-baked sky light + bounce (blender/build_scene.py), one pair per object (sunset / midday).
+      // Encoded as rgb = sqrt(irradiance / 2). It replaces the flat ambient term on these surfaces;
+      // the sun itself stays real-time so shadows still move with the lighting toggle.
+      const lmRes = tier === 'low' ? '512' : '1k';
+      const lmCache = new Map<string, THREE.Texture>();
+      const lm = (obj: string, sky: 'sunset' | 'day') => {
+        const k = obj + sky;
+        let t = lmCache.get(k);
         if (!t) {
-          t = texLoader.load(`${base}ao_${obj}_${aoRes}.webp`);
-          t.flipY = params.get('flip') === '1'; // glTF UV convention: no flip
+          t = texLoader.load(`${base}lm_${obj}_${sky}_${lmRes}.webp`);
+          t.flipY = false; // glTF UV convention
           t.channel = 0;
-          aoCache.set(obj, t);
+          t.colorSpace = THREE.NoColorSpace;
+          lmCache.set(k, t);
         }
         return t;
+      };
+      const bakeLight = (m: THREE.MeshStandardMaterial, obj: string) => {
+        const day = lm(obj, 'day');
+        m.aoMap = lm(obj, 'sunset'); // also switches on the UV channel varying (vAoMapUv)
+        m.aoMapIntensity = 1;
+        const prev = m.onBeforeCompile;
+        const prevKey = m.customProgramCacheKey.bind(m);
+        m.customProgramCacheKey = () => prevKey() + '-lm';
+        m.onBeforeCompile = (sh, r) => {
+          prev.call(m, sh, r);
+          sh.uniforms.uLmDay = { value: day };
+          sh.uniforms.uLmMix = lmMix;
+          sh.uniforms.uLmScale = lmScale;
+          sh.fragmentShader = sh.fragmentShader
+            .replace('#include <common>', '#include <common>\nuniform sampler2D uLmDay; uniform float uLmMix; uniform float uLmScale;')
+            .replace(
+              '#include <aomap_fragment>',
+              `#ifdef USE_AOMAP
+                vec3 lmS = texture2D(aoMap, vAoMapUv).rgb; vec3 lmD = texture2D(uLmDay, vAoMapUv).rgb;
+                vec3 lmI = mix(lmD * lmD, lmS * lmS, uLmMix) * 2.0 * uLmScale;
+                reflectedLight.indirectDiffuse = diffuseColor.rgb * lmI;
+                float lmOcc = clamp(dot(lmI, vec3(0.333)) * 1.6, 0.25, 1.0);
+                reflectedLight.indirectSpecular *= lmOcc;
+              #endif`,
+            );
+        };
+        m.needsUpdate = true;
       };
       // realistic PBR recipes (macro variation, weathering, roughness variation): src/scene/materials.ts
       const make = (key: string) => makeMaterial(key, bank, tier);
@@ -305,10 +341,7 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
         while (owner && !/^(bld_[A-C]|site)$/.test(owner.name)) owner = owner.parent;
         const obj = owner?.name ?? src.name.split('__')[1] ?? 'site';
         const m = make(key);
-        if (!m.transparent && params.get('ao') !== '0') {
-          m.aoMap = ao(obj);
-          m.aoMapIntensity = obj === 'site' ? 0.5 : 0.45; // subtle contact shading, not a dirt pass
-        }
+        if (!m.transparent && !m.userData.lamp && params.get('lm') !== '0') bakeLight(m, obj);
         if (m.userData.lamp) lamps.push(m);
         mesh.material = m;
         const shadowy = !['glassRail', 'glassClear', 'lamp', 'line'].includes(key);
@@ -350,14 +383,16 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
   const regSlot = slotOf('B-3.2');
   const regEye = regSlot.facade.clone().addScaledVector(regSlot.normal, 1.0).add(v(0, 0.1, 0));
   const poses: Record<string, Pose> = {
-    hero: { p: v(118, 30, 152), t: v(-24, 15, -6), off: [0, 0], offM: [0.08, 0] },
+    hero: { p: v(96, 24, 124), t: v(-18, 14, -6), off: [0, 0], offM: [0.08, 0] },
     location: { p: v(-120, 70, 265), t: v(15, 32, -150), off: [0.14, 0], offM: [0, -0.14] },
     homes: { p: v(-8, 42, 158), t: v(0, 12, -2), fit: 160, off: [-0.17, 0], offM: [0, -0.3] },
     inside: { p: showFront.clone().addScaledVector(n, 24).add(v(-6, 3.5, 0)), t: showFront.clone().add(v(0, -0.4, 0)), off: [0.15, 0], offM: [0, -0.2] },
     pool: { p: v(-36, 20, 60), t: v(2, 6, 17), off: [0.14, 0], offM: [0, -0.18] },
     gardens: { p: v(-30, 14, 72), t: v(-62, 3, 38), off: [-0.14, 0], offM: [0, -0.18] },
     gym: { p: v(57, 12, 49), t: v(36, 2, 36), off: [0.14, 0], offM: [0, -0.18] },
-    parking: { p: v(62, 34, -104), t: v(8, 6, -48), off: [-0.14, 0], offM: [0, -0.18] },
+    parking: { p: v(-112, 48, -22), t: v(12, 2, -50), off: [-0.14, 0], offM: [0, -0.18] },
+    garage: { p: v(-66, 13, -60), t: v(-34, 2.5, -44), off: [0.14, 0], offM: [0, -0.18] },
+    beach: { p: v(30, 14, 110), t: v(0, 7, 60), off: [0, 0], offM: [0, -0.1] },
     register: { p: regEye, t: regEye.clone().add(v(-62, -9, 100)), off: [0, 0], offM: [0, 0] },
   };
   const isMobile = () => innerWidth < 761;
@@ -570,6 +605,103 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
     if (vis) el.style.transform = `translate(${((_proj.x + 1) / 2) * innerWidth}px, ${((1 - _proj.y) / 2) * innerHeight}px) translate(-50%, -100%)`;
   };
 
+  /* ------------------------------ Interactive scene: 3D pins, building hover, explore mode ------------------------------ */
+  const Y0 = PLATEAU;
+  const hotspotsData: Hotspot[] = [
+    { id: 'bld-A', title: 'Casa Poniente', subtitle: '16 homes · sunset side', position: v(-50, Y0 + 19, -2), kind: 'building' },
+    { id: 'bld-B', title: 'Casa Centro', subtitle: '12 homes · central', position: v(0, Y0 + 19, -14), kind: 'building' },
+    { id: 'bld-C', title: 'Casa Levante', subtitle: '12 homes · sunrise side', position: v(50, Y0 + 16, -2), kind: 'building' },
+    { id: 'pool', title: 'Pool & sun deck', subtitle: '25 m · facing the sea', position: v(0, Y0 + 3, 20), kind: 'amenity' },
+    { id: 'gardens', title: 'Gardens', subtitle: 'Olives, lavender, palms', position: v(-48, Y0 + 4, 38), kind: 'amenity' },
+    { id: 'gym', title: 'Gym pavilion', subtitle: 'Opens onto the garden', position: v(36, Y0 + 6, 36), kind: 'amenity' },
+    { id: 'beach', title: 'Beach gate', subtitle: '3 min to the sand', position: v(0, Y0 + 4, 66), kind: 'amenity' },
+    { id: 'parking', title: 'Solar car park', subtitle: '40 spaces · EV charging', position: v(10, Y0 + 6, -48), kind: 'parking' },
+    { id: 'garage', title: 'Private garage', subtitle: 'Underground · lift to every floor', position: v(-36, Y0 + 5, -42), kind: 'parking' },
+  ];
+  // per building: an oriented outline (accent) for hover/selection + an AABB for picking
+  const buildingHits: BuildingHit[] = [];
+  const outlines = new Map<string, THREE.LineSegments>();
+  const outlineMat = new THREE.LineBasicMaterial({ color: '#d9774a', transparent: true, opacity: 0.95, depthTest: false });
+  for (const b of BUILDINGS) {
+    const W = b.cols * UNIT_W;
+    const H = PLINTH + b.floors * FLOOR_H + 1.4;
+    const D = BUILDING_D + TERRACE_D + 1.2;
+    const box = new THREE.BoxGeometry(W + 1.6, H, D);
+    const line = new THREE.LineSegments(new THREE.EdgesGeometry(box), outlineMat);
+    line.position.set(b.x, PLATEAU + H / 2, b.z + TERRACE_D / 2);
+    line.rotation.y = b.rotY;
+    line.visible = false;
+    line.renderOrder = 20;
+    scene.add(line);
+    line.updateMatrixWorld(true);
+    outlines.set('bld-' + b.id, line);
+    const homes = UNITS.filter((u) => u.building === b.id);
+    const avail = homes.filter((u) => u.status === 'available').length;
+    buildingHits.push({ id: 'bld-' + b.id, name: b.name, meta: `${homes.length} homes · ${avail} available`, box: new THREE.Box3().setFromObject(line) });
+  }
+  let hoverBuilding: string | null = null;
+  let selectedBuilding: string | null = null;
+  const refreshOutlines = () => outlines.forEach((l, id) => (l.visible = id === hoverBuilding || id === selectedBuilding));
+  const buildingPose = (id: string) => {
+    const b = BUILDINGS.find((x) => 'bld-' + x.id === id)!;
+    const n = v(Math.sin(b.rotY), 0, Math.cos(b.rotY));
+    const c = v(b.x, PLATEAU + 9, b.z);
+    return { p: c.clone().addScaledVector(n, isMobile() ? 92 : 70).add(v(isMobile() ? 0 : 14, 14, 0)), t: c.clone().add(v(0, 2, 0)) };
+  };
+  let poi: string | null = null;
+  const openPoi = (id: string) => {
+    if (interact.explore.active) interact.explore.exit();
+    if (camMode === 'interior') exitInterior(false);
+    poi = id;
+    camMode = 'unit';
+    interact.setActive(id);
+    if (id.startsWith('bld-')) {
+      selectedBuilding = id;
+      refreshOutlines();
+      const bp = buildingPose(id);
+      flyTo(bp.p, bp.t);
+    } else {
+      const f = fitted(poses[id] ?? poses.pool, { p: new THREE.Vector3(), t: new THREE.Vector3() });
+      flyTo(f.p, f.t);
+    }
+    hooks.onInfo?.(id);
+  };
+  const closePoi = (releaseCam = true) => {
+    if (!poi) return;
+    poi = null;
+    selectedBuilding = null;
+    refreshOutlines();
+    interact.setActive(null);
+    hooks.onInfo?.(null);
+    if (releaseCam && camMode === 'unit') { camMode = 'scroll'; release(); }
+  };
+  const interact = createInteract({
+    camera,
+    dom: canvas,
+    layer: labelsEl,
+    hotspots: hotspotsData,
+    buildings: buildingHits,
+    onHotspot: (id) => openPoi(id),
+    onBuilding: (id) => openPoi(id),
+    onBuildingHover: (id) => { hoverBuilding = id; refreshOutlines(); },
+    onExploreChange: (on) => {
+      if (on) { lenis?.stop(); } else { lenis?.start(); }
+      hooks.onExplore?.(on);
+    },
+  });
+  const exploreCam = { p: new THREE.Vector3(), t: new THREE.Vector3() };
+  const setExplore = (on: boolean) => {
+    if (on && !interact.explore.active) {
+      closePoi(false);
+      if (camMode === 'interior') exitInterior(false);
+      camMode = 'scroll';
+      ov.blend = 0;
+      interact.explore.enter(v(0, PLATEAU + 8, -8), camera.position.clone());
+    } else if (!on && interact.explore.active) {
+      interact.explore.exit();
+    }
+  };
+
   /* ------------------------------ Pointer: picking, look-around, parallax ------------------------------ */
   const ray = new THREE.Raycaster();
   const ndc = new THREE.Vector2();
@@ -692,6 +824,7 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
   };
 
   const onSection = (name: string, prev: string) => {
+    if (poi && !interact.explore.active) closePoi();
     if (prev === 'homes' && camMode === 'unit') { focusUnit(null); hooks.onUnitPicked(null); }
     if (prev === 'inside' && camMode === 'interior') exitInterior();
     if (name === 'register' && mode === 'day' && !shot) setLighting('sunset');
@@ -726,7 +859,12 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
     st.set(proxy.tx, proxy.ty, proxy.tz);
     camera.position.copy(sp).lerp(ov.p, ov.blend);
     tgt.copy(st).lerp(ov.t, ov.blend);
-    if (camMode === 'interior' && ov.blend > 0.98) {
+    const exploring = interact.explore.active;
+    if (exploring) {
+      interact.explore.pose(exploreCam.p, exploreCam.t);
+      camera.position.copy(exploreCam.p);
+      tgt.copy(exploreCam.t);
+    } else if (camMode === 'interior' && ov.blend > 0.98) {
       look.sy += (look.yaw + look.gy - look.sy) * 0.08;
       look.sp += (look.pitch + look.gp - look.sp) * 0.08;
       lookDir.copy(ov.t).sub(ov.p).normalize();
@@ -734,7 +872,7 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
       right.crossVectors(lookDir, v(0, 1, 0)).normalize();
       lookDir.applyAxisAngle(right, -look.sp);
       tgt.copy(camera.position).addScaledVector(lookDir, 5);
-    } else if (finePointer && !shot) {
+    } else if (finePointer && !shot && !exploring) {
       // mouse parallax: the camera drifts gently towards the cursor
       mouse.sx += (mouse.x - mouse.sx) * 0.035;
       mouse.sy += (mouse.y - mouse.sy) * 0.035;
@@ -757,8 +895,8 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
 
     // framing offset so the subject sits beside (desktop) or above (mobile) the text panel
     const inInterior = camMode === 'interior' ? 1 : 0;
-    const tx = proxy.ox * (1 - ov.blend * (inInterior ? 1 : 0.4));
-    const ty = proxy.oy * (1 - ov.blend * (inInterior ? 1 : 0.2));
+    const tx = exploring ? 0 : proxy.ox * (1 - ov.blend * (inInterior ? 1 : 0.4));
+    const ty = exploring ? 0 : proxy.oy * (1 - ov.blend * (inInterior ? 1 : 0.2));
     viewOff.x += (tx - viewOff.x) * 0.05;
     viewOff.y += (ty - viewOff.y) * 0.05;
     camera.setViewOffset(innerWidth, innerHeight, -viewOff.x * innerWidth, -viewOff.y * innerHeight, innerWidth, innerHeight);
@@ -782,6 +920,14 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
     if (camMode === 'interior' && ov.blend > 0.9) hotspots.forEach((h) => !h.hidden && place(h, toWorld(roomById(h.dataset.room as RoomId).hotspot), true));
     else hotspots.forEach((h) => h.classList.remove('on'));
     place(tip, hovered >= 0 ? B.slots[hovered].facade.clone().add(v(0, 2.2, 0)) : camera.position, hovered >= 0 && pickable);
+
+    // the scene is the interface: pins on amenities/parking/buildings, building hover outside the picker
+    const pinSections = ['location', 'pool', 'gardens', 'gym', 'parking', 'garage']; // hero stays clean for the headline
+    interact.update(dt, {
+      showPins: !shot && (exploring || (pinSections.includes(active) && camMode !== 'interior')),
+      pickBuildings: !shot && (exploring || active === 'hero' || active === 'location'),
+      kinds: exploring ? undefined : active === 'hero' || active === 'location' ? ['building', 'parking', 'amenity'] : ['amenity', 'parking'],
+    });
 
     if (composer) composer.render();
     else renderer.render(scene, camera);
@@ -866,6 +1012,9 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
     exitInterior: () => exitInterior(),
     goRoom: (id) => { if (camMode !== 'interior') enterInterior(); goRoom(id as RoomId); },
     setLighting,
+    explore: setExplore,
+    openPoi: (id) => openPoi(id),
+    closePoi: () => closePoi(),
   };
 
   // Debug / capture hooks used to render the gallery stills from this very scene.

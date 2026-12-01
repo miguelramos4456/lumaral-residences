@@ -48,9 +48,24 @@
       <div class="light-toggle" role="group" aria-label="Scene lighting" data-mode="sunset" hidden>
         <button type="button" class="lt-opt" data-mode="day" aria-pressed="false">Midday</button><button type="button" class="lt-opt" data-mode="sunset" aria-pressed="true">Sunset</button>
       </div>
+      <button class="explore-btn" type="button" id="explore-btn" hidden><span class="eb-dot" aria-hidden="true"></span>Explore in 3D</button>
       <a class="btn btn-accent btn-sm" href="#register">Register interest</a>
     </div>
   </header>
+
+  <!-- Opens when a 3D pin or a building is clicked -->
+  <aside class="info-card" id="info-card" aria-live="polite" hidden>
+    <button class="ic-close" type="button" aria-label="Close">&times;</button>
+    <p class="ic-kicker"></p>
+    <h3 class="ic-title"></h3>
+    <p class="ic-text"></p>
+    <dl class="ic-stats"></dl>
+    <div class="ic-actions"></div>
+  </aside>
+  <div class="explore-hud" id="explore-hud" hidden>
+    <span class="eh-hint">Drag to orbit &middot; Scroll or pinch to zoom &middot; Click a pin or a building</span>
+    <button class="btn btn-accent btn-sm" type="button" id="explore-exit">Back to the tour</button>
+  </div>
 
   <div id="stage" aria-hidden="true">
     <img class="stage-still" data-src="stills/hero-1600.webp" alt="" width="1600" height="1000" decoding="async" />
@@ -94,6 +109,7 @@
         <div class="cta-row">
           <a class="btn btn-accent" href="#register">Register interest</a>
           <a class="btn btn-ghost" href="#homes">Find your home</a>
+          <button class="btn btn-ghost only3d" type="button" id="hero-explore">Explore in 3D</button>
         </div>
         <dl class="facts">
           <div><dt>Residences</dt><dd>40</dd></div>
@@ -196,8 +212,15 @@
       <article class="amenity" data-cam="parking">
         <div class="panel panel-right caption">
           <h3>Parking under solar canopies</h3>
-          <p>One space per home with EV charging, plus covered visitor parking.</p>
+          <p>Every home gets a space, with EV charging powered by the canopies overhead and shaded visitor bays. Tap the pins to look around.</p>
           <img class="still" data-src="stills/parking.webp" alt="Car park under solar canopies behind the buildings" width="1600" height="1000" loading="lazy" />
+        </div>
+      </article>
+      <article class="amenity" data-cam="garage">
+        <div class="panel panel-left caption">
+          <h3>A private garage under the gardens</h3>
+          <p>Gated ramp, storage lockers and a lift to every floor: arrive, park and be on your terrace in under two minutes.</p>
+          <img class="still" data-src="stills/parking.webp" alt="Garage entrance canopy behind the buildings" width="1600" height="1000" loading="lazy" />
         </div>
       </article>
     </section>

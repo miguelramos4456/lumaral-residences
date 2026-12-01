@@ -358,6 +358,31 @@ for sx in (-39.7, -32.3):
     s.box('render', I, 0.4, 1.2, 16, sx, Y + 0.6, -46)
     s.box('stone', I, 0.5, 0.06, 16.1, sx, Y + 1.23, -46)
 
+# parking showcase: planted islands with kerbs between the bay rows, bay numbers, wheel stops,
+# glowing EV charger rings, a lit garage-entrance canopy and a "P" totem at the entrance drive
+for row in (-1, 1):
+    for k in range(9):
+        bx = pk[0] - 36 + k * 9 + 4.5
+        s.box('stone', I, 1.6, 0.14, 0.22, bx, Y + 0.26, pk[1] + row * 8.6)  # wheel stop
+        s.box('line', I, 0.9, 0.02, 0.5, bx, Y + 0.21, pk[1] + row * 4.2)    # bay number plate
+for zz in (-11.2, 11.2):
+    s.box('stone', I, 74.4, 0.3, 0.3, pk[0], Y + 0.27, pk[1] + zz)            # kerb
+    s.box('leaf', I, 73.6, 0.6, 1.1, pk[0], Y + 0.6, pk[1] + zz + (0.75 if zz > 0 else -0.75))  # clipped hedge
+for i in range(6):
+    ex = pk[0] - 30 + i * 12
+    s.cyl('lamp', I, 0.17, 0.03, ex, Y + 1.32, pk[1] - 9.23, seg=16, rx=math.pi / 2)  # charger status ring
+    s.box('metal', I, 0.06, 1.0, 0.06, ex + 0.3, Y + 0.7, pk[1] - 9.1)              # cable holster
+# underground garage ramp: canopy with linear light, side walls, stone cladding
+s.box('render', I, 9.0, 0.35, 6.0, -36, Y + 3.2, -40.5)
+s.box('lamp', I, 6.5, 0.04, 0.12, -36, Y + 3.0, -40.5)
+for sx in (-40.2, -31.8):
+    s.box('stone', I, 0.6, 3.0, 6.0, sx, Y + 1.5, -40.5)
+s.box('dark', I, 7.2, 2.6, 0.1, -36, Y + 1.3, -43.4)
+# "P" totem at the entrance drive
+s.box('render', I, 0.9, 3.2, 0.5, -26, Y + 1.6, -60.5)
+s.box('dark', I, 0.62, 0.62, 0.04, -26, Y + 2.7, -60.24)
+s.box('lamp', I, 0.5, 0.06, 0.04, -26, Y + 2.25, -60.24)
+
 # beach gate pillars, timber gate leaves and stone steps down to the sand
 for sx in (-4.2, 4.2):
     s.box('render', I, 0.8, 2.4, 0.8, sx, Y + 1.2, 64)
@@ -391,65 +416,124 @@ for g in groups:
     g.obj = obj
     print('built', g.name, len(obj.data.polygons), 'faces')
 
-# ------------------------------------------------------------------------------- bake the AO --
+# ------------------------------------------------------------------- bake Cycles lightmaps --
+# Sky light + its bounces (soft shading, colour bleed, occlusion) path-traced into a lightmap per
+# object for two skies. The direct sun stays real-time in three.js (crisp, moving shadows).
+import numpy as np
+LM_SIZE = AO_SIZE
+LM_MAX = 2.0  # encode: rgb8 = sqrt(irradiance / LM_MAX)
 scene.render.engine = 'CYCLES'
 scene.cycles.device = 'CPU'
 scene.cycles.samples = SAMPLES
-scene.render.bake.margin = 6
-world = bpy.data.worlds.new('w')
-scene.world = world
-world.light_settings.distance = 3.0
-# a ground plane so contact AO reaches the base of everything
-bpy.ops.mesh.primitive_plane_add(size=600, location=(0, 0, Y - 0.02))
-ground = bpy.context.active_object
-ground.name = 'ao_ground'
+scene.cycles.max_bounces = 3
+scene.cycles.diffuse_bounces = 3
+scene.render.bake.margin = 8
 
+def three_to_blender(v):
+    return (v[0], -v[2], v[1])
+
+SKIES = {
+    'sunset': dict(zenith=(0.16, 0.24, 0.44), horizon=(1.0, 0.60, 0.38), ground=(0.17, 0.15, 0.10),
+                   sun=three_to_blender((-0.789, 0.225, 0.572)), glow=(1.0, 0.55, 0.28), glow_amt=2.2, glow_pow=6.0, strength=1.0),
+    'day': dict(zenith=(0.22, 0.42, 0.85), horizon=(0.78, 0.86, 0.94), ground=(0.26, 0.25, 0.19),
+                sun=three_to_blender((0.38, 0.86, 0.34)), glow=(1.0, 0.95, 0.85), glow_amt=0.8, glow_pow=8.0, strength=1.25),
+}
+
+def make_world(name, k):
+    w = bpy.data.worlds.new('sky_' + name)
+    w.use_nodes = True
+    nt = w.node_tree
+    nodes, links = nt.nodes, nt.links
+    bg = nodes.get('Background')
+    tc = nodes.new('ShaderNodeTexCoord')
+    sep = nodes.new('ShaderNodeSeparateXYZ')
+    links.new(tc.outputs['Generated'], sep.inputs[0])
+    remap = nodes.new('ShaderNodeMapRange')
+    remap.inputs['From Min'].default_value = -1.0
+    remap.inputs['From Max'].default_value = 1.0
+    links.new(sep.outputs['Z'], remap.inputs['Value'])
+    ramp = nodes.new('ShaderNodeValToRGB')
+    els = ramp.color_ramp.elements
+    els[0].position = 0.0; els[0].color = (*k['ground'], 1)
+    els[1].position = 1.0; els[1].color = (*k['zenith'], 1)
+    e = els.new(0.495); e.color = (*k['ground'], 1)
+    e = els.new(0.505); e.color = (*k['horizon'], 1)
+    e = els.new(0.62); e.color = tuple(0.5 * (k['horizon'][i] + k['zenith'][i]) for i in range(3)) + (1,)
+    links.new(remap.outputs['Result'], ramp.inputs['Fac'])
+    # warm glow towards the sun
+    dot = nodes.new('ShaderNodeVectorMath'); dot.operation = 'DOT_PRODUCT'
+    links.new(tc.outputs['Generated'], dot.inputs[0])
+    dot.inputs[1].default_value = k['sun']
+    mx = nodes.new('ShaderNodeMath'); mx.operation = 'MAXIMUM'; mx.inputs[1].default_value = 0.0
+    links.new(dot.outputs['Value'], mx.inputs[0])
+    pw = nodes.new('ShaderNodeMath'); pw.operation = 'POWER'; pw.inputs[1].default_value = k['glow_pow']
+    links.new(mx.outputs['Value'], pw.inputs[0])
+    am = nodes.new('ShaderNodeMath'); am.operation = 'MULTIPLY'; am.inputs[1].default_value = k['glow_amt']
+    links.new(pw.outputs['Value'], am.inputs[0])
+    glow = nodes.new('ShaderNodeMix'); glow.data_type = 'RGBA'; glow.blend_type = 'ADD'
+    links.new(am.outputs['Value'], glow.inputs['Factor'])
+    links.new(ramp.outputs['Color'], glow.inputs['A'])
+    glow.inputs['B'].default_value = (*k['glow'], 1)
+    links.new(glow.outputs['Result'], bg.inputs['Color'])
+    bg.inputs['Strength'].default_value = k['strength']
+    return w
+
+# a large ground disc so the buildings receive bounce light and contact occlusion from the ground
+bpy.ops.mesh.primitive_plane_add(size=900, location=(0, 0, Y - 0.02))
+ground = bpy.context.active_object
+ground.name = 'bake_ground'
+gm = bpy.data.materials.new('bake_ground_mat'); gm.use_nodes = True
+gm.node_tree.nodes.get('Principled BSDF').inputs['Base Color'].default_value = (0.32, 0.31, 0.22, 1)
+ground.data.materials.append(gm)
+
+# per-object material copies (each object owns its lightmaps; keeps optimisers from merging them)
 for g in groups:
-    obj = g.obj
-    img = bpy.data.images.new('ao_' + g.name, AO_SIZE, AO_SIZE, alpha=False, float_buffer=False)
-    # each object gets its own copy of its materials so the bake target is unique per object
-    for slot in obj.material_slots:
+    for slot in g.obj.material_slots:
         base = slot.material
         m = base.copy()
         m.name = base.name + '__' + g.name
-        # keep per-object materials distinct so optimisers can't merge them (each owns its AO map)
         m.node_tree.nodes.get('Principled BSDF').inputs['Roughness'].default_value = 0.8 + 0.001 * groups.index(g)
         slot.material = m
-        nodes = m.node_tree.nodes
-        node = nodes.new('ShaderNodeTexImage')
-        node.image = img
-        node.name = 'bake_target'
-        nodes.active = node
-    bpy.ops.object.select_all(action='DESELECT')
-    obj.select_set(True)
-    bpy.context.view_layer.objects.active = obj
-    print('baking', g.name, flush=True)
-    bpy.ops.object.bake(type='AO', margin=6, use_clear=True)
-    if os.environ.get('AO_DIAG'):
-        px = img.pixels[:]
-        me = obj.data
-        uvl = me.uv_layers.active.data
-        buckets = {}
-        for poly in me.polygons:
-            u = sum(uvl[li].uv[0] for li in poly.loop_indices) / poly.loop_total
-            v = sum(uvl[li].uv[1] for li in poly.loop_indices) / poly.loop_total
-            x = min(AO_SIZE - 1, max(0, int(u * AO_SIZE))); y = min(AO_SIZE - 1, max(0, int(v * AO_SIZE)))
-            val = px[(y * AO_SIZE + x) * 4]
-            nz = poly.normal.z
-            k = 'up' if nz > 0.7 else 'down' if nz < -0.7 else 'side'
-            buckets.setdefault(k, []).append((val, poly.area))
-        for k, arr in buckets.items():
-            tot = sum(a for _, a in arr)
-            print('DIAG', g.name, k, 'faces', len(arr), 'area-weighted AO', round(sum(v * a for v, a in arr) / max(tot, 1e-9), 3), flush=True)
-    img.filepath_raw = os.path.join(OUT, f'ao_{g.name}.png')
-    img.file_format = 'PNG'
-    img.save()
-    # remove the bake node again so the exporter writes plain materials
-    for slot in obj.material_slots:
-        nodes = slot.material.node_tree.nodes
-        n = nodes.get('bake_target')
-        if n:
-            nodes.remove(n)
+
+def blur(rgb):
+    out = rgb.copy()
+    for ax in (0, 1):
+        out = (np.roll(out, 1, axis=ax) + out * 2 + np.roll(out, -1, axis=ax)) / 4
+    return out
+
+for sky_name, k in SKIES.items():
+    scene.world = make_world(sky_name, k)
+    for g in groups:
+        obj = g.obj
+        img = bpy.data.images.new(f'lm_{g.name}_{sky_name}', LM_SIZE, LM_SIZE, alpha=False, float_buffer=True)
+        for slot in obj.material_slots:
+            nodes = slot.material.node_tree.nodes
+            node = nodes.new('ShaderNodeTexImage')
+            node.image = img
+            node.name = 'bake_target'
+            nodes.active = node
+        bpy.ops.object.select_all(action='DESELECT')
+        obj.select_set(True)
+        bpy.context.view_layer.objects.active = obj
+        print('baking', sky_name, g.name, flush=True)
+        bpy.ops.object.bake(type='DIFFUSE', pass_filter={'DIRECT', 'INDIRECT'}, margin=8, use_clear=True)
+        px = np.array(img.pixels[:], dtype=np.float32).reshape(LM_SIZE, LM_SIZE, 4)
+        rgb = blur(px[..., :3])
+        enc = np.sqrt(np.clip(rgb / LM_MAX, 0.0, 1.0))
+        out = bpy.data.images.new(f'lm8_{g.name}_{sky_name}', LM_SIZE, LM_SIZE, alpha=False, float_buffer=False)
+        out.colorspace_settings.name = 'Non-Color'
+        o = np.ones((LM_SIZE, LM_SIZE, 4), dtype=np.float32)
+        o[..., :3] = enc
+        out.pixels[:] = o.ravel()
+        out.filepath_raw = os.path.join(OUT, f'lm_{g.name}_{sky_name}.png')
+        out.file_format = 'PNG'
+        out.save()
+        print('lightmap', sky_name, g.name, 'mean irradiance', round(float(rgb.mean()), 3), flush=True)
+        for slot in obj.material_slots:
+            nodes = slot.material.node_tree.nodes
+            n = nodes.get('bake_target')
+            if n:
+                nodes.remove(n)
 
 bpy.data.objects.remove(ground, do_unlink=True)
 

@@ -9,6 +9,9 @@ export interface WorldApi {
   exitInterior(): void;
   goRoom(id: string): void;
   setLighting(mode: 'day' | 'sunset'): void;
+  explore(on: boolean): void;
+  openPoi(id: string): void;
+  closePoi(): void;
 }
 
 export interface AppHooks {
@@ -16,6 +19,8 @@ export interface AppHooks {
   onInterior(inside: boolean): void;
   onLighting(mode: 'day' | 'sunset'): void;
   onProgress(p: number): void;
+  onInfo?(id: string | null): void;
+  onExplore?(active: boolean): void;
 }
 
 const $ = <T extends Element = HTMLElement>(s: string, r: ParentNode = document) => r.querySelector(s) as T;
@@ -127,6 +132,48 @@ form.addEventListener('submit', (e) => {
   form.reset();
 });
 
+
+/* ---------- Info card for 3D points of interest ---------- */
+const INFO: Record<string, { kicker: string; title: string; text: string; stats: [string, string][]; cta?: [string, string] }> = {
+  pool: { kicker: 'Amenity', title: 'Pool & sun deck', text: 'A 25-metre pool lined up with the horizon, oiled-timber deck and shaded loungers, between the three buildings.', stats: [['Length', '25 m'], ['Deck', '870 m²'], ['Heated', 'Apr–Nov']] },
+  gardens: { kicker: 'Amenity', title: 'Mediterranean gardens', text: 'Olive groves, lavender and rosemary drifts and palms on low-water planting, with paths down to the beach gate.', stats: [['Gardens', '1.2 ha'], ['Olive trees', '34'], ['Irrigation', 'Drip, recycled']] },
+  gym: { kicker: 'Amenity', title: 'Gym pavilion', text: 'A glass-walled pavilion opening onto the garden, with cardio, free weights and a stretching mat.', stats: [['Open', '06:00–23:00'], ['Area', '150 m²']] },
+  beach: { kicker: 'Setting', title: 'Beach gate', text: 'A private gate in the sea wall and stone steps straight down to the promenade and the sand.', stats: [['To the sand', '3 min'], ['Promenade', 'At the gate']] },
+  parking: { kicker: 'Parking', title: 'Solar car park', text: 'Shaded bays under solar canopies that feed the EV chargers and the communal areas.', stats: [['Spaces', '40 + visitors'], ['EV chargers', '12 × 7 kW'], ['Solar', '96 kWp']], cta: ['See the garage', 'garage'] },
+  garage: { kicker: 'Parking', title: 'Private garage', text: 'Gated underground garage under the gardens, with storage lockers and a lift to every floor.', stats: [['Access', 'Gated ramp'], ['Lockers', 'One per home'], ['Lift', 'To every floor']] },
+};
+const card = $('#info-card');
+function showInfo(id: string | null) {
+  if (!id) { card.hidden = true; return; }
+  let d = INFO[id];
+  if (id.startsWith('bld-')) {
+    const bid = id.slice(4);
+    const b = BUILDINGS.find((x) => x.id === bid)!;
+    const homes = UNITS.filter((u) => u.building === bid);
+    const avail = homes.filter((u) => u.status === 'available');
+    const from = Math.min(...avail.map((u) => u.price));
+    d = { kicker: `Building ${bid}`, title: b.name, text: `${b.floors} floors of ${b.aspect.toLowerCase()}-facing homes, every one with a terrace towards the sea.`, stats: [['Homes', String(homes.length)], ['Available', String(avail.length)], ['From', avail.length ? fmtPrice(from) : '·']], cta: ['View the homes', '#homes'] };
+  }
+  if (!d) { card.hidden = true; return; }
+  $('.ic-kicker', card).textContent = d.kicker;
+  $('.ic-title', card).textContent = d.title;
+  $('.ic-text', card).textContent = d.text;
+  $('.ic-stats', card).innerHTML = d.stats.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
+  const act = $('.ic-actions', card);
+  act.innerHTML = '';
+  if (d.cta) {
+    const [label, target] = d.cta;
+    const a = document.createElement(target.startsWith('#') ? 'a' : 'button');
+    a.className = 'btn btn-accent btn-sm';
+    a.textContent = label;
+    if (a instanceof HTMLAnchorElement) a.href = target;
+    else a.addEventListener('click', () => world?.openPoi(target));
+    act.appendChild(a);
+  }
+  card.hidden = false;
+}
+$('.ic-close', card).addEventListener('click', () => world?.closePoi());
+
 /* ---------- Experience selection ---------- */
 const html = document.documentElement;
 const base = import.meta.env.BASE_URL;
@@ -189,6 +236,12 @@ if (html.classList.contains('no3d')) {
             $('.light-toggle').dataset.mode = mode;
             $$('.lt-opt').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
           },
+          onInfo: (id) => showInfo(id),
+          onExplore: (on) => {
+            html.classList.toggle('is-exploring', on);
+            $('#explore-hud').hidden = !on;
+            $('#explore-btn').setAttribute('aria-pressed', String(on));
+          },
           onProgress: (p) => {
             enterBtn.style.setProperty('--p', p.toFixed(3));
             enterLabel.textContent = `${steps[Math.min(steps.length - 1, Math.floor(p * steps.length))]} · ${Math.round(p * 100)}%`;
@@ -199,6 +252,11 @@ if (html.classList.contains('no3d')) {
         world = api;
         liftIntro();
         $('.light-toggle').hidden = false;
+        const eb = $('#explore-btn');
+        eb.hidden = false;
+        eb.addEventListener('click', () => api.explore(!html.classList.contains('is-exploring')));
+        $('#hero-explore').addEventListener('click', () => api.explore(true));
+        $('#explore-exit').addEventListener('click', () => api.explore(false));
         $$('.lt-opt').forEach((b) => b.addEventListener('click', () => api.setLighting(b.dataset.mode as 'day' | 'sunset')));
         $('#step-inside').addEventListener('click', () => api.enterInterior());
         $('#step-out').addEventListener('click', () => api.exitInterior());
