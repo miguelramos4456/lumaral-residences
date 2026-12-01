@@ -130,7 +130,8 @@ html.is-ready .intro { transform: translateY(-100%); pointer-events: none; }
 .intro { grid-template-rows: 1fr auto; }
 .intro-inner { position: relative; z-index: 1; will-change: transform, opacity; padding: 0 var(--gutter); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: clamp(36px, 7vh, 64px); align-self: center; transition: opacity 0.8s, transform 1.2s var(--ease); }
 html.is-ready .intro-inner { opacity: 0; transform: translateY(-40px); }
-.intro-brand { display: flex; flex-direction: column; align-items: center; }
+.intro-brand { display: flex; flex-direction: column; align-items: stretch; text-align: center; width: min(92vw, 820px); }
+.intro-brand .intro-mark { align-self: center; }
 .intro-mark { width: 60px; height: 60px; fill: none; stroke-linecap: round; margin-bottom: 1.6rem; }
 .im-sun { stroke: var(--accent-hi); stroke-width: 2; stroke-dasharray: 76; stroke-dashoffset: 76; animation: draw 1.6s var(--ease) 0.2s forwards; }
 .im-wave { stroke: var(--paper); stroke-width: 2; stroke-dasharray: 60; stroke-dashoffset: 60; animation: draw 1.4s var(--ease) 0.7s forwards; }
@@ -143,7 +144,7 @@ html.is-ready .intro-inner { opacity: 0; transform: translateY(-40px); }
 /* Enter button: a glass pill that becomes its own progress bar while the scene loads */
 .enter {
   position: relative; overflow: hidden; display: inline-flex; align-items: center; gap: 18px;
-  min-height: 62px; padding: 0 10px 0 30px; border-radius: 999px; cursor: pointer;
+  min-height: 62px; width: 330px; max-width: calc(100vw - 32px); justify-content: space-between; padding: 0 10px 0 30px; border-radius: 999px; cursor: pointer;
   border: 1px solid rgba(244, 238, 228, 0.28); background: rgba(244, 238, 228, 0.06);
   color: var(--paper); font-size: 0.86rem; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase;
   animation: rise 1.6s var(--ease) 0.8s both; transition: border-color 0.4s, background-color 0.4s;
