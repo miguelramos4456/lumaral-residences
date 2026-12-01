@@ -334,14 +334,31 @@ s.box('terra', G, 4.2, 0.04, 2.6, 3, 0.52, 1.5)
 for i in range(6):
     s.cyl('metal', G, 0.12, 0.25, 2.4 + i * 0.45, 0.62, -3.5, seg=10, rx=math.pi / 2)
 
-# car park: asphalt with painted bays, steel solar canopies, EV chargers, basement ramp
+# car park at real scale: 2 rows x 26 bays of 2.6 m facing a 6 m aisle, 12 EV chargers, zebra crossing,
+# wheel stops, kerbs + clipped hedges, steel solar canopies over both rows, gated ramp to the basement garage
 pk = (10.0, -48.0)
+X0, BAY, NB = -25.0, 2.6, 26
+ROWS = {'north': (-56.0, -51.0), 'south': (-45.0, -40.0)}  # z extents of each bay row
 s.box('asphalt', I, 74, 0.14, 22, pk[0], Y + 0.12, pk[1])
-for row in (-1, 1):
-    for k in range(10):
-        s.box('line', I, 0.12, 0.02, 5.0, pk[0] - 36 + k * 9 - 4.5 + 9, Y + 0.2, pk[1] + row * 5.4)
-    s.box('line', I, 72, 0.02, 0.12, pk[0], Y + 0.2, pk[1] + row * 2.9)
-for i in range(3):
+for name, (z0, z1) in ROWS.items():
+    zc = (z0 + z1) / 2
+    for i in range(NB + 1):
+        s.box('line', I, 0.1, 0.02, z1 - z0, X0 + i * BAY, Y + 0.2, zc)          # bay separators
+    back = z0 + 0.45 if name == 'north' else z1 - 0.45
+    for i in range(NB):
+        s.box('stone', I, 1.5, 0.13, 0.2, X0 + (i + 0.5) * BAY, Y + 0.25, back)  # wheel stop
+    s.box('line', I, NB * BAY, 0.02, 0.1, X0 + NB * BAY / 2, Y + 0.2, z1 if name == 'north' else z0)  # aisle edge
+for k in range(6):                                                             # zebra crossing over the aisle
+    s.box('line', I, 0.5, 0.02, 5.6, 9.0 + k * 0.9, Y + 0.2, pk[1])
+for k in range(12):                                                            # EV chargers behind the north row
+    ex = X0 + BAY + k * 2 * BAY
+    s.box('white', I, 0.36, 1.35, 0.28, ex, Y + 0.82, -56.75)
+    s.box('dark', I, 0.26, 0.36, 0.04, ex, Y + 1.12, -56.59)
+    s.cyl('lamp', I, 0.12, 0.03, ex, Y + 1.38, -56.59, seg=14, rx=math.pi / 2)
+for zz in (-58.9, -37.1):
+    s.box('stone', I, 74.4, 0.3, 0.3, pk[0], Y + 0.27, zz)                     # kerb
+    s.box('leaf', I, 73.6, 0.6, 1.1, pk[0], Y + 0.6, zz + (0.75 if zz > -48 else -0.75))  # hedge
+for i in range(3):                                                             # solar canopies over both rows
     cx2 = pk[0] - 24 + i * 24
     for pxx in (-9, 9):
         s.box('metal', I, 0.25, 3.6, 0.25, cx2 + pxx, Y + 1.9, pk[1])
@@ -349,36 +366,18 @@ for i in range(3):
     for (zz, tilt) in ((-2, -0.12), (6.5, 0.12)):
         s.box('solar', I, 22, 0.1, 9, cx2, Y + 3.82, pk[1] + zz, 0, tilt)
         s.box('metal', I, 22.2, 0.06, 9.2, cx2, Y + 3.76, pk[1] + zz, 0, tilt)
-for i in range(6):
-    ex = pk[0] - 30 + i * 12
-    s.box('white', I, 0.4, 1.4, 0.3, ex, Y + 0.85, pk[1] - 9.4)
-    s.box('dark', I, 0.3, 0.4, 0.04, ex, Y + 1.15, pk[1] - 9.24)
+        for c in range(1, 8):                                                  # module seams on the panels
+            s.box('metal', I, 0.04, 0.02, 9.0, cx2 - 11 + c * 2.75, Y + 3.88, pk[1] + zz, 0, tilt)
 s.box('dark', I, 7, 0.2, 16, -36, Y + 0.05, -46)
 for sx in (-39.7, -32.3):
     s.box('render', I, 0.4, 1.2, 16, sx, Y + 0.6, -46)
     s.box('stone', I, 0.5, 0.06, 16.1, sx, Y + 1.23, -46)
-
-# parking showcase: planted islands with kerbs between the bay rows, bay numbers, wheel stops,
-# glowing EV charger rings, a lit garage-entrance canopy and a "P" totem at the entrance drive
-for row in (-1, 1):
-    for k in range(9):
-        bx = pk[0] - 36 + k * 9 + 4.5
-        s.box('stone', I, 1.6, 0.14, 0.22, bx, Y + 0.26, pk[1] + row * 8.6)  # wheel stop
-        s.box('line', I, 0.9, 0.02, 0.5, bx, Y + 0.21, pk[1] + row * 4.2)    # bay number plate
-for zz in (-11.2, 11.2):
-    s.box('stone', I, 74.4, 0.3, 0.3, pk[0], Y + 0.27, pk[1] + zz)            # kerb
-    s.box('leaf', I, 73.6, 0.6, 1.1, pk[0], Y + 0.6, pk[1] + zz + (0.75 if zz > 0 else -0.75))  # clipped hedge
-for i in range(6):
-    ex = pk[0] - 30 + i * 12
-    s.cyl('lamp', I, 0.17, 0.03, ex, Y + 1.32, pk[1] - 9.23, seg=16, rx=math.pi / 2)  # charger status ring
-    s.box('metal', I, 0.06, 1.0, 0.06, ex + 0.3, Y + 0.7, pk[1] - 9.1)              # cable holster
-# underground garage ramp: canopy with linear light, side walls, stone cladding
+# garage entrance canopy with a linear light, stone cheeks and a gate; "P" totem at the entrance drive
 s.box('render', I, 9.0, 0.35, 6.0, -36, Y + 3.2, -40.5)
 s.box('lamp', I, 6.5, 0.04, 0.12, -36, Y + 3.0, -40.5)
 for sx in (-40.2, -31.8):
     s.box('stone', I, 0.6, 3.0, 6.0, sx, Y + 1.5, -40.5)
 s.box('dark', I, 7.2, 2.6, 0.1, -36, Y + 1.3, -43.4)
-# "P" totem at the entrance drive
 s.box('render', I, 0.9, 3.2, 0.5, -26, Y + 1.6, -60.5)
 s.box('dark', I, 0.62, 0.62, 0.04, -26, Y + 2.7, -60.24)
 s.box('lamp', I, 0.5, 0.06, 0.04, -26, Y + 2.25, -60.24)

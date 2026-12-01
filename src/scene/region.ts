@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { heightAt, coastZ, PLATEAU, WORLD } from './env';
 import type { Mats } from './kit';
-import { stonePineGeometry, scrubGeometry } from './foliage';
+import { stonePineGeometry, scrubGeometry, lobe } from './foliage';
 
 /* The immediate setting around the development: the hillside amphitheatre with stone pines and a
    scatter of white villas, and a few yachts moored in the bay. No distant map. */
@@ -87,6 +87,35 @@ export function buildRegion(mats: Mats, lowEnd: boolean): RegionResult {
   }
   scrub.count = si;
   group.add(scrub);
+
+  /* ---------- Rock outcrops on steep ground, ridges and the headland cliffs ---------- */
+  const rockGeo = lobe(1, 1.25, 0.72, 1.1, 0, 0.25, 0, '#4f4840', '#a1937f', 131, 2, 0.42);
+  const rockMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 });
+  const rockCount = lowEnd ? 320 : 760;
+  const rocks = new THREE.InstancedMesh(rockGeo, rockMat, rockCount);
+  let ri = 0;
+  const slopeAt = (x: number, z: number) => {
+    const e = 6;
+    const dx = heightAt(x + e, z) - heightAt(x - e, z);
+    const dz = heightAt(x, z + e) - heightAt(x, z - e);
+    return Math.hypot(dx, dz) / (2 * e);
+  };
+  for (let k = 0; ri < rockCount && k < rockCount * 12; k++) {
+    const x = (rand(k * 7 + 301) * 2 - 1) * (WORLD - 150);
+    const z = -WORLD + 150 + rand(k * 7 + 302) * (WORLD + 400);
+    const d = coastZ(x) - z;
+    if (d < 8 || inSite(x, z) || Math.hypot(x, z) < 260) continue;
+    const sl = slopeAt(x, z);
+    const y = heightAt(x, z);
+    if (sl < 0.38 && y < 170 && rand(k + 5) > 0.06) continue; // mostly where the ground is steep or high
+    const s1 = 2 + rand(k * 7 + 303) * (sl > 0.6 ? 9 : 5);
+    m.compose(new THREE.Vector3(x, y - s1 * 0.25, z), q.setFromEuler(new THREE.Euler(rand(k) * 0.5, rand(k + 1) * 6.28, rand(k + 2) * 0.5)), new THREE.Vector3(s1 * (0.8 + rand(k + 3) * 0.6), s1 * (0.5 + rand(k + 4) * 0.5), s1));
+    rocks.setMatrixAt(ri++, m);
+  }
+  rocks.count = ri;
+  rocks.name = 'rocks';
+  rocks.receiveShadow = true;
+  group.add(rocks);
 
   /* ---------- A few yachts moored in the bay ---------- */
   const hull = new THREE.BoxGeometry(4, 1.6, 14);

@@ -174,6 +174,57 @@ function showInfo(id: string | null) {
 }
 $('.ic-close', card).addEventListener('click', () => world?.closePoi());
 
+
+/* ---------- Chapter panels: appear in place (no scroll-in), react to the cursor ---------- */
+function setupPanels() {
+  const panels = $$<HTMLElement>('main [data-cam] .panel');
+  // split headings into masked words for a line-by-line rise
+  panels.forEach((panel) => {
+    panel.querySelectorAll<HTMLElement>(':scope > h2, :scope > h3, .picker-head > h2').forEach((h) => {
+      if (h.dataset.split) return;
+      h.dataset.split = '1';
+      const words = h.textContent!.trim().split(/\s+/);
+      h.setAttribute('aria-label', h.textContent!.trim());
+      h.innerHTML = words.map((wd, i) => `<span class="w" aria-hidden="true"><span style="--wi:${i}">${wd}</span></span>`).join(' ');
+    });
+    Array.from(panel.children).forEach((c, i) => (c as HTMLElement).style.setProperty('--i', String(i)));
+  });
+  // which chapter is on screen: the one whose band crosses the middle of the viewport
+  let current: HTMLElement | null = null;
+  const pick = () => {
+    const mid = innerHeight * 0.5;
+    let next: HTMLElement | null = null;
+    for (const panel of panels) {
+      const host = panel.closest<HTMLElement>('[data-cam]')!;
+      const r = host.getBoundingClientRect();
+      if (r.top < mid && r.bottom > mid + innerHeight * 0.15) next = panel;
+    }
+    if (next !== current) {
+      current?.classList.remove('is-shown');
+      next?.classList.add('is-shown');
+      current = next;
+    }
+  };
+  let ticking = false;
+  addEventListener('scroll', () => { if (!ticking) { ticking = true; requestAnimationFrame(() => { ticking = false; pick(); }); } }, { passive: true });
+  addEventListener('resize', pick);
+  pick();
+  // subtle 3D tilt + sheen that follows the cursor (desktop only)
+  if (matchMedia('(pointer: fine)').matches && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    panels.filter((p) => !p.matches('.picker, .panel-form')).forEach((panel) => {
+      panel.addEventListener('pointermove', (e) => {
+        const r = panel.getBoundingClientRect();
+        const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+        panel.style.setProperty('--mx', (x * 100).toFixed(1) + '%');
+        panel.style.setProperty('--my', (y * 100).toFixed(1) + '%');
+        panel.style.setProperty('--rx', ((0.5 - y) * 3).toFixed(2) + 'deg');
+        panel.style.setProperty('--ry', ((x - 0.5) * 4).toFixed(2) + 'deg');
+      });
+      panel.addEventListener('pointerleave', () => { panel.style.setProperty('--rx', '0deg'); panel.style.setProperty('--ry', '0deg'); });
+    });
+  }
+}
+
 /* ---------- Experience selection ---------- */
 const html = document.documentElement;
 const base = import.meta.env.BASE_URL;
@@ -241,6 +292,11 @@ if (html.classList.contains('no3d')) {
             html.classList.toggle('is-exploring', on);
             $('#explore-hud').hidden = !on;
             $('#explore-btn').setAttribute('aria-pressed', String(on));
+            // hidden chapter content must not stay keyboard-focusable while exploring
+            ($('#main') as HTMLElement & { inert: boolean }).inert = on;
+            ($('.rail') as HTMLElement & { inert: boolean }).inert = on;
+            if (on) $<HTMLButtonElement>('#explore-exit').focus({ preventScroll: true });
+            else $<HTMLButtonElement>('#explore-btn').focus({ preventScroll: true });
           },
           onProgress: (p) => {
             enterBtn.style.setProperty('--p', p.toFixed(3));
@@ -250,6 +306,7 @@ if (html.classList.contains('no3d')) {
       )
       .then((api) => {
         world = api;
+        setupPanels();
         liftIntro();
         $('.light-toggle').hidden = false;
         const eb = $('#explore-btn');
@@ -282,8 +339,11 @@ if (html.classList.contains('no3d')) {
   enterBtn.addEventListener('click', go);
   // capture mode (renders the gallery stills) starts straight away
   if (/[?&]shot=/.test(location.search)) go();
-  const evs = ['pointerdown', 'keydown', 'wheel', 'touchstart', 'scroll'];
-  const kick = () => {
+  // only intentional engagement starts the 3D: pointer, wheel, touch, or a navigation key (not Tab)
+  const evs = ['pointerdown', 'wheel', 'touchstart', 'keydown'];
+  const navKeys = new Set(['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', ' ', 'End', 'Home', 'Enter']);
+  const kick = (e: Event) => {
+    if (e.type === 'keydown' && !navKeys.has((e as KeyboardEvent).key)) return;
     evs.forEach((ev) => window.removeEventListener(ev, kick));
     go();
   };

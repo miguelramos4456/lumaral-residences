@@ -88,9 +88,7 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
   envScene.add(envSky);
   const pmrem = new THREE.PMREMGenerator(renderer);
   let envRT: THREE.WebGLRenderTarget | null = null;
-  let lastBake = 0;
   const bakeEnv = () => {
-    lastBake = performance.now();
     const next = pmrem.fromScene(envScene, 0, 0.1, 200);
     scene.environment = next.texture;
     envRT?.dispose();
@@ -122,7 +120,7 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
   let interiorEvening: (t: number) => void = () => {};
   const lampGlowFns: (() => void)[] = [];
   const lmMix = { value: 1 };
-  const lmScale = { value: +(params.get('lms') || 6) };
+  const lmScale = { value: +(params.get('lms') || 1.7) };
   const evening = { value: 0 };
   const glassGlow = { value: 0 };
   let lastShadow = 0;
@@ -183,7 +181,7 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
 
   /* ------------------------------ Geometry ------------------------------ */
   const terrain = buildTerrain(lowEnd);
-  terrainTextures(terrain.material as THREE.MeshStandardMaterial, bank.get('hills'), bank.get('sand'));
+  terrainTextures(terrain.material as THREE.MeshStandardMaterial, bank.get('hills'), bank.get('sand'), bank.get('rock'), bank.get('ground'));
   scene.add(terrain);
   await nextFrame();
   const B = buildBuildings(mats);
@@ -248,6 +246,8 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
   await nextFrame();
   const region = buildRegion(mats, lowEnd);
   scene.add(region.group);
+  const rocksObj = region.group.getObjectByName('rocks') as THREE.Mesh | undefined;
+  if (rocksObj) triplanar(rocksObj.material as THREE.MeshStandardMaterial, bank.get('rock'), { scale: 1 / 7, mode: 'detail', strength: 0.85, normal: tier === 'low' ? 0 : 0.9 });
   progress(0.65);
   await nextFrame();
 
@@ -283,7 +283,14 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
       const loader = new GLTFLoader();
       loader.setMeshoptDecoder(MeshoptDecoder);
       const base = import.meta.env.BASE_URL + 'scene/';
-      const gltf = await loader.loadAsync(base + 'development.glb');
+      const lmResPre = tier === 'low' ? '512' : '1k';
+      // the GLB and every lightmap are awaited before the scene is revealed (no pop-in)
+      const [gltf, ...lmTextures] = await Promise.all([
+        loader.loadAsync(base + 'development.glb'),
+        ...['bld_A', 'bld_B', 'bld_C', 'site'].flatMap((o) => (['sunset', 'day'] as const).map((k) => texLoader.loadAsync(`${base}lm_${o}_${k}_${lmResPre}.webp`))),
+      ]);
+      const preloaded = new Map<string, THREE.Texture>();
+      ['bld_A', 'bld_B', 'bld_C', 'site'].forEach((o, i) => (['sunset', 'day'] as const).forEach((k, j) => preloaded.set(o + k, lmTextures[i * 2 + j] as THREE.Texture)));
       // Cycles-baked sky light + bounce (blender/build_scene.py), one pair per object (sunset / midday).
       // Encoded as rgb = sqrt(irradiance / 2). It replaces the flat ambient term on these surfaces;
       // the sun itself stays real-time so shadows still move with the lighting toggle.
@@ -293,7 +300,7 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
         const k = obj + sky;
         let t = lmCache.get(k);
         if (!t) {
-          t = texLoader.load(`${base}lm_${obj}_${sky}_${lmRes}.webp`);
+          t = preloaded.get(k) ?? texLoader.load(`${base}lm_${obj}_${sky}_${lmRes}.webp`);
           t.flipY = false; // glTF UV convention
           t.channel = 0;
           t.colorSpace = THREE.NoColorSpace;
@@ -313,14 +320,16 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
           sh.uniforms.uLmDay = { value: day };
           sh.uniforms.uLmMix = lmMix;
           sh.uniforms.uLmScale = lmScale;
+          sh.uniforms.uLmDebug = { value: params.get('lmdebug') ? 1 : 0 };
           sh.fragmentShader = sh.fragmentShader
-            .replace('#include <common>', '#include <common>\nuniform sampler2D uLmDay; uniform float uLmMix; uniform float uLmScale;')
+            .replace('#include <common>', '#include <common>\nuniform sampler2D uLmDay; uniform float uLmMix; uniform float uLmScale; uniform float uLmDebug;')
             .replace(
               '#include <aomap_fragment>',
               `#ifdef USE_AOMAP
                 vec3 lmS = texture2D(aoMap, vAoMapUv).rgb; vec3 lmD = texture2D(uLmDay, vAoMapUv).rgb;
                 vec3 lmI = mix(lmD * lmD, lmS * lmS, uLmMix) * 2.0 * uLmScale;
                 reflectedLight.indirectDiffuse = diffuseColor.rgb * lmI;
+                if (uLmDebug > 0.5) { reflectedLight.indirectDiffuse = lmI * 0.25; reflectedLight.directDiffuse = vec3(0.0); reflectedLight.directSpecular = vec3(0.0); reflectedLight.indirectSpecular = vec3(0.0); }
                 float lmOcc = clamp(dot(lmI, vec3(0.333)) * 1.6, 0.25, 1.0);
                 reflectedLight.indirectSpecular *= lmOcc;
               #endif`,
@@ -465,18 +474,8 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
     trig = ScrollTrigger.create({ start: 0, end: maxScroll, scrub: SCRUB, animation: tl });
   };
 
-  /* ------------------------------ Text reveals tied to scroll ------------------------------ */
-  if (!shot) {
-    document.querySelectorAll<HTMLElement>('main .sec:not(.sec-hero) .panel, main .amenity .panel').forEach((panel) => {
-      const kids = Array.from(panel.children).filter((c) => !c.classList.contains('still')) as HTMLElement[];
-      const section = panel.closest('.amenity, .sec') as HTMLElement;
-      gsap.from(kids, {
-        y: 36, opacity: 0, duration: 1.6, ease: 'expo.out', stagger: 0.09,
-        scrollTrigger: { trigger: section, start: 'top 70%', toggleActions: 'play none none reverse' },
-      });
-    });
-    gsap.from('.hero-inner > *', { y: 30, opacity: 0, duration: 1.8, ease: 'expo.out', stagger: 0.1, delay: 0.2 });
-  }
+  /* Chapter panels are revealed in place by main.ts (no scroll-in); only the hero copy animates here. */
+  if (!shot) gsap.from('.hero-inner > *', { y: 30, opacity: 0, duration: 1.8, ease: 'expo.out', stagger: 0.1, delay: 0.2 });
 
   /* ------------------------------ Overrides: unit focus & interior ------------------------------ */
   const ov = { blend: 0, p: new THREE.Vector3(), t: new THREE.Vector3() };
@@ -713,8 +712,16 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
   const pickAt = (cx: number, cy: number) => {
     ndc.set((cx / innerWidth) * 2 - 1, -(cy / innerHeight) * 2 + 1);
     ray.setFromCamera(ndc, camera);
-    const hit = ray.intersectObject(B.overlay, false)[0];
-    return hit?.instanceId ?? -1;
+    // only units that are visible (bedroom filter) and already revealed (floor-by-floor fill) are pickable
+    for (const hit of ray.intersectObject(B.overlay, false)) {
+      const i = hit.instanceId ?? -1;
+      if (i < 0) continue;
+      const u = UNITS[i];
+      if (filter !== 'all' && String(u.type.beds) !== filter) continue;
+      if (B.slots[i].facade.y - FLOOR_H / 2 > reveal.value) continue;
+      return i;
+    }
+    return -1;
   };
   addEventListener('pointermove', (e) => {
     if (e.pointerType !== 'mouse') return;
@@ -762,19 +769,6 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
     if (hovered >= 0) { hovered = -1; recolor(); canvas.style.cursor = ''; }
   });
 
-  // magnetic primary buttons (desktop)
-  if (finePointer && !shot) {
-    document.querySelectorAll<HTMLElement>('.btn').forEach((b) => {
-      const qx = gsap.quickTo(b, 'x', { duration: 0.6, ease: 'power3.out' });
-      const qy = gsap.quickTo(b, 'y', { duration: 0.6, ease: 'power3.out' });
-      b.addEventListener('pointermove', (e) => {
-        const r = b.getBoundingClientRect();
-        qx((e.clientX - r.left - r.width / 2) * 0.22);
-        qy((e.clientY - r.top - r.height / 2) * 0.3);
-      });
-      b.addEventListener('pointerleave', () => { qx(0); qy(0); });
-    });
-  }
 
   /* ------------------------------ GLB models (Meshy) replacing procedural props ------------------------------ */
   const specs: PropSpec[] = [
@@ -851,7 +845,6 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
     if (Math.abs(light.scrub - lastScrub) > 0.0015 && light.t > 0.01) {
       lastScrub = light.scrub;
       applyLight();
-      if (performance.now() - lastBake > 500) bakeEnv();
     }
 
     // scroll pose + overrides
@@ -885,11 +878,10 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
       tgt.addScaledVector(right, mouse.sx * k * 0.25).addScaledVector(upv, -mouse.sy * k * 0.12);
     }
     camera.lookAt(tgt);
-    // a touch of FOV breathing with scroll speed gives the motion weight
-    const vel = lenis ? Math.min(Math.abs(lenis.velocity), 60) : 0;
+
     // a wider lens indoors (~28 mm) so rooms read at their real proportions
     const baseFov = camMode === 'interior' ? 40 + 16 * ov.blend : 40;
-    fov += (baseFov + vel * 0.045 - fov) * 0.06;
+    fov += (baseFov - fov) * 0.06;
     const near = camera.position.y > 600 ? 8 : ov.blend > 0.5 && camMode === 'interior' ? 0.08 : 0.5;
     if (camera.near !== near || Math.abs(camera.fov - fov) > 0.01) { camera.near = near; camera.fov = fov; camera.updateProjectionMatrix(); }
 
@@ -910,7 +902,7 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
     reveal.value = PLATEAU + (shot ? 1 : r) * (PLINTH + 4 * FLOOR_H + 1.5) - 0.2;
     overlayMat.opacity = showOverlay.o * 0.6;
     B.overlay.visible = showOverlay.o > 0.01;
-    pickable = active === 'homes' && showOverlay.o > 0.5;
+    pickable = active === 'homes' && showOverlay.o > 0.5 && !exploring;
 
     // setting: labels appear one by one as you scroll through the chapter
     const loc = secTop('location');
@@ -978,10 +970,7 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
       duration: 4.2,
       ease: 'sine.inOut',
       overwrite: true,
-      onUpdate: () => {
-        applyLight();
-        if (performance.now() - lastBake > 350) bakeEnv();
-      },
+      onUpdate: () => applyLight(),
       onComplete: () => { applyLight(true); bakeEnv(); },
     });
   };

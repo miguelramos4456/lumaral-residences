@@ -234,19 +234,22 @@ export function buildSite(mats: Mats, lowEnd: boolean): SiteResult {
     ...wheel(-0.86, 1.4), ...wheel(0.86, 1.4), ...wheel(-0.86, -1.42), ...wheel(0.86, -1.42),
   ].map(ensureIndexed))!;
   const carMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.28, metalness: 0.45, envMapIntensity: 1.3 });
-  const cars = new THREE.InstancedMesh(carGeo, carMat, 16);
+  const cars = new THREE.InstancedMesh(carGeo, carMat, 32);
   const carCols = ['#e9e6df', '#2b2f33', '#8c99a3', '#5b6e7a', '#b8a58c', '#ffffff', '#3b4a5a', '#a33f2f'];
   let ci = 0;
   const carSlots: Slot[] = [];
-  for (let row = 0; row < 2; row++)
-    for (let k = 0; k < 8; k++) {
-      if ((k + row) % 3 === 2) continue;
-      const cm = slot(parkC.x - 32 + k * 9, Y + 0.12, parkC.z + (row ? 5.5 : -5), row ? Math.PI : 0);
+  // park cars in the real 2.6 m bays (north row faces the aisle, south row too), ~60 % occupancy
+  for (const [rowZ, rot] of [[-53.5, 0], [-42.5, Math.PI]] as const) {
+    for (let i = 0; i < 26 && ci < 32; i++) {
+      const hsh = Math.abs(Math.sin(i * 12.9898 + rowZ) * 43758.5453) % 1;
+      if (hsh > 0.62 || i === 13) continue;
+      const cm = slot(-25 + (i + 0.5) * 2.6, Y + 0.12, rowZ, rot);
       cars.setMatrixAt(ci, cm);
       carSlots.push(cm);
-      cars.setColorAt(ci, new THREE.Color(carCols[(k + row * 3) % carCols.length]));
+      cars.setColorAt(ci, new THREE.Color(carCols[(i * 7 + (rot ? 3 : 0)) % carCols.length]));
       ci++;
     }
+  }
   cars.count = ci;
   cars.castShadow = true;
   cars.name = 'cars';

@@ -33,13 +33,17 @@ export function heightAt(x: number, z: number) {
   if (d < 0) return Math.max(-26, d * 0.16) - 0.4;
   const ax = Math.abs(x);
   let h = smooth(0, 48, d) * PLATEAU;
-  // foothills climbing behind the development
-  h += smooth(150, 700, d) * (120 + 55 * noise(x * 0.0018, z * 0.0018) + 18 * noise(x * 0.006, z * 0.006));
-  // the mountain range that closes the view
-  h += smooth(550, 1250, d) * (260 + 120 * noise(x * 0.0011 + 3.0, z * 0.0011) + 40 * noise(x * 0.004, z * 0.004));
+  // foothills climbing behind the development (kept modest so the residences stay the hero)
+  const ridged = (u: number, v2: number) => 1 - Math.abs(noise(u, v2));
+  h += smooth(150, 650, d) * (62 + 30 * noise(x * 0.0019, z * 0.0019) + 9 * noise(x * 0.007, z * 0.007));
+  // the mountain backdrop: ridgelines and ravines from ridged noise, plus small-scale relief
+  const mtn = smooth(520, 1250, d);
+  h += mtn * (120 + 55 * noise(x * 0.0011 + 3.0, z * 0.0011) + 38 * ridged(x * 0.0035, z * 0.0035) ** 2 + 10 * noise(x * 0.012, z * 0.012));
+  // ravines cut down the slopes (valleys that run inland)
+  h -= smooth(200, 900, d) * 22 * Math.pow(1 - ridged(x * 0.004 + 1.7, z * 0.0012), 3);
   // rocky headlands rise straight out of the sea on both sides of the bay
   const head = smooth(380, 760, ax);
-  h += head * smooth(0, 90, d) * (85 + 45 * noise(x * 0.004, z * 0.004));
+  h += head * smooth(0, 90, d) * (48 + 26 * noise(x * 0.004, z * 0.004) + 10 * ridged(x * 0.015, z * 0.015));
   // gentle undulation close to the site
   const away = smooth(160, 320, Math.hypot(x * 0.8, (z + 10) * 1.1));
   h += away * smooth(50, 120, d) * 5 * noise(x * 0.012, z * 0.012);
@@ -53,7 +57,7 @@ export function heightAt(x: number, z: number) {
 
 /* ------------------------------ Terrain ------------------------------ */
 export function buildTerrain(lowEnd: boolean) {
-  const N = lowEnd ? 150 : 200;
+  const N = lowEnd ? 160 : 280;
   const S = WORLD;
   const a = 0.25;
   const map = (u: number) => S * (a * u + (1 - a) * u * u * u);

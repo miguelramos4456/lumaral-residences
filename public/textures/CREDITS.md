@@ -15,3 +15,5 @@ All textures are CC0 from Poly Haven unless noted.
 - `marble`: Poly Haven "marble_01" (CC0) https://polyhaven.com/a/marble_01
 - `asphalt`: Poly Haven "aerial_asphalt_01" (CC0) https://polyhaven.com/a/aerial_asphalt_01
 - `water_nor`: three.js examples waternormals.jpg (MIT) https://github.com/mrdoob/three.js
+- `rock`: Poly Haven "aerial_rocks_02" (CC0) https://polyhaven.com/a/aerial_rocks_02
+- `ground`: Poly Haven "dry_ground_rocks" (CC0) https://polyhaven.com/a/dry_ground_rocks

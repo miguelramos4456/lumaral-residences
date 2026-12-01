@@ -247,7 +247,7 @@ export function createInteract(o: InteractOptions): Interact {
           desired.theta += velocityTheta * alpha / 6;
           desired.phi += velocityPhi * alpha / 6;
           velocityTheta *= decay; velocityPhi *= decay;
-          if (idle > 4) desired.theta += 0.02 * Math.min(seconds, idle - 4);
+          // idle auto-orbit removed: the camera only moves when the visitor moves it
         }
         constrain();
         current.theta += (desired.theta - current.theta) * alpha;

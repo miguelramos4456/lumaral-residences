@@ -243,11 +243,11 @@ main a, main button, main input, main select, main label, main table, .panel { p
 .panel > h2::before, .panel > h3::before, .picker-head > h2::before { content: ''; display: block; width: 28px; height: 2px; background: var(--accent-hi); margin-bottom: 18px; border-radius: 2px; }
 .panel p { color: rgba(244, 238, 228, 0.78); }
 
-.sec-location { height: 280vh; }
-.sec-homes { height: 400vh; }
-.sec-inside { height: 330vh; }
-.amenity { height: 170vh; }
-.sec-register { height: 260vh; }
+.sec-location { height: 230vh; }
+.sec-homes { height: 320vh; }
+.sec-inside { height: 270vh; }
+.amenity { height: 140vh; }
+.sec-register { height: 220vh; }
 
 .times { list-style: none; padding: 0; margin: 1.3rem 0 1rem; border-top: 1px solid var(--line); }
 .times li { display: flex; justify-content: space-between; gap: 1rem; padding: 0.62rem 0; border-bottom: 1px solid var(--line); font-size: 0.92rem; }
@@ -392,7 +392,8 @@ html.no3d .unit-list-wrap { max-height: 60vh; }
 }
 .pin.is-on { opacity: 1; visibility: visible; }
 .pin-dot { position: relative; flex: none; width: 16px; height: 16px; border-radius: 50%; background: var(--paper); box-shadow: 0 0 0 5px rgba(244, 238, 228, 0.22), 0 4px 14px rgba(0, 0, 0, 0.35); transition: transform 0.4s var(--ease), background-color 0.3s; }
-.pin-dot::after { content: ''; position: absolute; inset: -9px; border-radius: 50%; border: 1px solid rgba(244, 238, 228, 0.55); animation: ring 2.6s var(--ease) infinite; }
+.pin-dot::after { content: ''; position: absolute; inset: -9px; border-radius: 50%; border: 1px solid rgba(244, 238, 228, 0.55); opacity: 0; }
+.pin.is-hover .pin-dot::after, .pin.is-active .pin-dot::after { animation: ring 2.6s var(--ease) infinite; }
 @keyframes ring { 0% { transform: scale(0.6); opacity: 1; } 100% { transform: scale(1.7); opacity: 0; } }
 .pin--building .pin-dot { background: var(--accent-hi); box-shadow: 0 0 0 5px rgba(201, 101, 60, 0.28), 0 4px 14px rgba(0, 0, 0, 0.35); }
 .pin--parking .pin-dot { background: #9fd3e0; }
@@ -439,9 +440,10 @@ html.no3d .unit-list-wrap { max-height: 60vh; }
 .explore-hud {
   position: fixed; z-index: 34; left: 50%; bottom: clamp(16px, 4vh, 36px); transform: translateX(-50%);
   display: flex; align-items: center; gap: 16px; padding: 8px 8px 8px 20px; border-radius: 999px;
-  background: rgba(12, 22, 28, 0.86); border: 1px solid var(--line); animation: cardIn 0.6s var(--ease) both; max-width: calc(100vw - 32px);
+  background: rgba(12, 22, 28, 0.86); border: 1px solid var(--line); animation: hudIn 0.6s var(--ease) both; max-width: calc(100vw - 32px);
 }
 .explore-hud[hidden] { display: none; }
+@keyframes hudIn { from { opacity: 0; transform: translate(-50%, 24px); } to { opacity: 1; transform: translate(-50%, 0); } }
 .eh-hint { font-size: 0.78rem; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 html.is-exploring main, html.is-exploring .rail { opacity: 0; pointer-events: none; transition: opacity 0.5s; }
 html.is-exploring main * { pointer-events: none !important; }
@@ -451,4 +453,46 @@ main, .rail { transition: opacity 0.5s; }
   .info-card { left: 16px; right: 16px; width: auto; bottom: 16px; }
   .ic-title { font-size: 1.7rem; }
   .eh-hint { font-size: 0.7rem; }
+}
+
+/* ---------- In-place chapter panels (live 3D only; the fallback keeps normal document flow) ---------- */
+html.webgl.is-ready main [data-cam] .panel {
+  position: fixed; top: calc(var(--head-h) + 28px); left: var(--gutter); right: auto; bottom: auto; margin: 0; z-index: 20;
+  max-height: calc(100svh - var(--head-h) - 56px); overflow: auto;
+  visibility: hidden; opacity: 0; pointer-events: none;
+  clip-path: inset(0 100% 0 0 round var(--r));
+  transform: perspective(1200px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+  transition: clip-path 0.9s var(--ease), opacity 0.5s ease, visibility 0s linear 0.9s, transform 0.6s var(--ease);
+}
+html.webgl.is-ready main [data-cam] .panel.panel-right { left: auto; right: calc(var(--gutter) + 110px); clip-path: inset(0 0 0 100% round var(--r)); }
+html.webgl.is-ready main [data-cam] .panel.panel-form { left: 50%; right: auto; translate: -50% 0; clip-path: inset(100% 0 0 0 round var(--r)); }
+html.webgl.is-ready main [data-cam] .panel.is-shown {
+  visibility: visible; opacity: 1; pointer-events: auto; clip-path: inset(0 0 0 0 round var(--r));
+  transition: clip-path 1.15s var(--ease), opacity 0.5s ease, visibility 0s, transform 0.6s var(--ease);
+}
+/* light sheen that follows the cursor */
+html.webgl.is-ready main [data-cam] .panel::after {
+  content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background: radial-gradient(380px circle at var(--mx, 50%) var(--my, 0%), rgba(244, 238, 228, 0.09), transparent 60%);
+}
+/* children resolve in sequence: blur → sharp, small rise */
+html.webgl.is-ready main [data-cam] .panel > * { opacity: 0; transform: translateY(12px); filter: blur(6px); transition: opacity 0.5s ease, transform 0.8s var(--ease), filter 0.7s ease; }
+html.webgl.is-ready main [data-cam] .panel.is-shown > * { opacity: 1; transform: none; filter: none; transition-delay: calc(var(--i, 0) * 70ms + 280ms); }
+/* headings rise word by word out of masks */
+.w { display: inline-block; overflow: hidden; vertical-align: top; padding-bottom: 0.08em; margin-bottom: -0.08em; }
+.w > span { display: inline-block; }
+html.webgl.is-ready main [data-cam] .panel .w > span { transform: translateY(105%); transition: transform 0.9s var(--ease); }
+html.webgl.is-ready main [data-cam] .panel.is-shown .w > span { transform: none; transition-delay: calc(var(--wi, 0) * 45ms + 360ms); }
+html.webgl.is-ready main [data-cam] .panel.is-shown > h2, html.webgl.is-ready main [data-cam] .panel.is-shown > h3 { filter: none; }
+@media (max-width: 1100px) { html.webgl.is-ready main [data-cam] .panel.panel-right { right: var(--gutter); } }
+@media (max-width: 760px) {
+  html.webgl.is-ready main [data-cam] .panel, html.webgl.is-ready main [data-cam] .panel.panel-right, html.webgl.is-ready main [data-cam] .panel.panel-form {
+    top: auto; bottom: 12px; left: 12px; right: 12px; translate: none; width: auto; max-height: 52svh; margin: 0;
+    clip-path: inset(100% 0 0 0 round var(--r));
+  }
+  html.webgl.is-ready main [data-cam] .panel.picker { max-height: 60svh; }
+  html.webgl.is-ready main [data-cam] .panel.is-shown { clip-path: inset(0 0 0 0 round var(--r)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  html.webgl.is-ready main [data-cam] .panel, html.webgl.is-ready main [data-cam] .panel > *, html.webgl.is-ready main [data-cam] .panel .w > span { transition: none !important; filter: none !important; }
 }
