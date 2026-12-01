@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { PLATEAU, heightAt, coastZ, makePoolMaterial } from './env';
 import { Kit, M, type Mats } from './kit';
-import { palmGeometry, oliveGeometry, cypressGeometry, shrubGeometry, colorize, ensureIndexed } from './foliage';
+import { colorize, ensureIndexed } from './foliage';
+import { makePalm, makeOlive, makeCypress, makeShrub, type Plant } from './foliage2';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 
 const Y = PLATEAU;
@@ -134,7 +135,12 @@ export function buildSite(mats: Mats, lowEnd: boolean): SiteResult {
   group.add(loungers, parasols);
 
   // ---------------- Instanced vegetation & cars ----------------
-  const vegMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, side: THREE.DoubleSide });
+  // leaf-card vegetation with alpha-cut foliage textures (foliage2.ts); cut-outs also respected in shadows
+  const plantMesh = (pl: Plant, n: number) => {
+    const im = new THREE.InstancedMesh(pl.geometry, pl.material, n);
+    im.customDepthMaterial = pl.material.userData.customDepthMaterial as THREE.Material;
+    return im;
+  };
   const palmSpots: [number, number][] = [];
   for (let i = 0; i < 11; i++) palmSpots.push([-80 + i * 16, 60]);
   for (const x of [-28, -22, 22, 28]) palmSpots.push([x, 24]);
@@ -142,7 +148,7 @@ export function buildSite(mats: Mats, lowEnd: boolean): SiteResult {
   for (let i = 0; i < 10; i++) palmSpots.push([-160 + i * 34 + (i % 2) * 6, coastZ(-160 + i * 34) - 50]);
   for (const [x, z] of [[-86, 30], [86, 26], [-84, -10], [84, -20], [-20, -30], [26, -30]] as const) palmSpots.push([x, z]);
   const palmSlots: THREE.Matrix4[] = [];
-  const palms = new THREE.InstancedMesh(palmGeometry(), vegMat, palmSpots.length);
+  const palms = plantMesh(makePalm(), palmSpots.length);
   palmSpots.forEach(([x, z], i) => {
     const s = 0.85 + ((i * 37) % 10) / 25;
     const m = new THREE.Matrix4().compose(new THREE.Vector3(x, Math.max(heightAt(x, z), x > -90 && x < 90 && z > -66 && z < 66 ? Y : -99), z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), i * 2.4), new THREE.Vector3(s, s, s));
@@ -161,7 +167,7 @@ export function buildSite(mats: Mats, lowEnd: boolean): SiteResult {
     oliveSpots.push([ox, oz]);
   }
   for (let i = 0; i < 8; i++) oliveSpots.push([-70 + ((i * 41) % 40), -36 - ((i * 13) % 12)]);
-  const olives = new THREE.InstancedMesh(oliveGeometry(), vegMat, oliveSpots.length);
+  const olives = plantMesh(makeOlive(), oliveSpots.length);
   const oliveSlots: Slot[] = [];
   oliveSpots.forEach(([x, z], i) => {
     const s = 0.8 + ((i * 17) % 10) / 22;
@@ -174,12 +180,12 @@ export function buildSite(mats: Mats, lowEnd: boolean): SiteResult {
   group.add(olives);
 
   // Italian cypress rows along the entrance drive and the north boundary
-  const cypGeo = cypressGeometry();
+  const cypPlant = makeCypress();
   const cypSpots: [number, number][] = [];
   for (let i = 0; i < 12; i++) cypSpots.push([-84 + i * 5.5, -60]);
   for (let i = 0; i < 9; i++) cypSpots.push([48 + i * 4.5, -60]);
   for (let i = 0; i < 6; i++) cypSpots.push([-42, -30 - i * 5]);
-  const cypress = new THREE.InstancedMesh(cypGeo, vegMat, cypSpots.length);
+  const cypress = plantMesh(cypPlant, cypSpots.length);
   const cypSlots: Slot[] = [];
   cypSpots.forEach(([x, z], i) => {
     const m = slot(x, Y + 0.1, z, i * 1.3, 0.85 + ((i * 7) % 5) / 14);
@@ -208,10 +214,9 @@ export function buildSite(mats: Mats, lowEnd: boolean): SiteResult {
     const s = 0.7 + r2 * 0.7;
     spots[kind].push(new THREE.Matrix4().compose(new THREE.Vector3(x, Y + 0.12, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), r1 * 6.28), new THREE.Vector3(s, s * (0.85 + r1 * 0.3), s)));
   }
-  const shrubMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
   for (const kind of kinds) {
     if (!spots[kind].length) continue;
-    const im = new THREE.InstancedMesh(shrubGeometry(kind), shrubMat, spots[kind].length);
+    const im = plantMesh(makeShrub(kind), spots[kind].length);
     spots[kind].forEach((m, i) => im.setMatrixAt(i, m));
     im.castShadow = !lowEnd;
     im.receiveShadow = true;

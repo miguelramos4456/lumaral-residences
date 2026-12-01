@@ -5,9 +5,10 @@ import Lenis from 'lenis';
 import type { AppHooks, WorldApi } from '../main';
 import { UNITS, SHOW_UNIT_ID, STATUS_LABEL, fmtPrice, PLINTH, FLOOR_H, BUILDINGS, UNIT_W, BUILDING_D, TERRACE_D } from '../data/units';
 import { createInteract, type Hotspot, type BuildingHit } from './interact';
-import { PRESETS, clonePreset, lerpPreset, waterUniforms, skyUniforms, makeSea, makeSky, PLATEAU } from './env';
+import { PRESETS, clonePreset, lerpPreset, waterUniforms, skyUniforms, buildTerrain, makeSea, makeSky, PLATEAU, heightAt } from './env';
 import { makeMaterials, nextFrame } from './kit';
-import { buildIslandTerrain, buildSectionWalls, buildIslandSea, buildPlinth } from './diorama';
+import { buildBackdrop } from './backdrop';
+import { makeOlive } from './foliage2';
 import { buildBuildings, STATUS_COLOR } from './buildings';
 import { buildSite } from './site';
 import { buildRegion } from './region';
@@ -63,7 +64,7 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
   const scene = new THREE.Scene();
   // a bounded world: the bay, the hillside and the mountains; fog carries it to the horizon
   const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.5, 6000);
-  scene.fog = new THREE.FogExp2(0xe7b392, 0.00055);
+  scene.fog = new THREE.FogExp2(0xe7b392, 0.00038);
 
   const progress = (p: number) => hooks.onProgress(p);
   progress(0.08);
@@ -98,7 +99,10 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
 
   const texLoader = new THREE.TextureLoader();
   const seaNormal = texLoader.load(import.meta.env.BASE_URL + 'textures/water_nor_512.webp');
-  scene.add(buildIslandSea(makeSea(seaNormal)));
+  // the sea runs out to the horizon; fog and the backdrop haze band dissolve it into the sky
+  const water = new THREE.Mesh(new THREE.PlaneGeometry(24000, 24000).rotateX(-Math.PI / 2), makeSea(seaNormal));
+  water.name = 'sea';
+  scene.add(water);
   await nextFrame();
 
   /* ------------------------------ Lighting state ------------------------------ */
@@ -117,6 +121,7 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
   light.t = mode === 'sunset' ? 1 : 0;
   let interiorEvening: (t: number) => void = () => {};
   const lampGlowFns: (() => void)[] = [];
+  let backdropLight: (t: number, haze: THREE.Color, sunDir: THREE.Vector3) => void = () => {};
   const lmMix = { value: 1 };
   const lmScale = { value: +(params.get('lms') || 1.7) };
   const evening = { value: 0 };
@@ -136,8 +141,9 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
     skyUniforms.uSunDir.value.copy(cur.sunDir);
     skyUniforms.uSun.value.copy(cur.sun);
     skyUniforms.uGlow.value = cur.glow;
-    skyUniforms.uCloud.value = 0; // studio backdrop: no clouds, no sun disc
-    skyUniforms.uDisc.value = 0;
+    skyUniforms.uCloud.value = 0.35 + 0.3 * light.t;
+    skyUniforms.uDisc.value = 1;
+    backdropLight(light.t, cur.fog, cur.sunDir);
     waterUniforms.uDeep.value.copy(cur.deep);
     waterUniforms.uShallow.value.copy(cur.shallow);
     waterUniforms.uSky.value.copy(cur.skyHorizon).lerp(cur.skyTop, 0.45);
@@ -179,9 +185,12 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
   mats.glass.envMapIntensity = 1.5;
 
   /* ------------------------------ Geometry ------------------------------ */
-  const terrain = buildIslandTerrain(lowEnd);
-  scene.add(buildSectionWalls(lowEnd));
-  scene.add(await buildPlinth());
+  const terrain = buildTerrain(lowEnd);
+  // distant scenery: layered mountain ridges, far coastline, dusk lights, horizon haze (backdrop.ts)
+  const backdrop = buildBackdrop(lowEnd);
+  scene.add(backdrop.group);
+  backdropLight = (t, haze, sunDir) => backdrop.setLighting(t, haze, sunDir);
+  backdropLight(light.t, cur.fog, cur.sunDir);
   terrainTextures(terrain.material as THREE.MeshStandardMaterial, bank.get('hills'), bank.get('sand'), bank.get('rock'), bank.get('ground'));
   scene.add(terrain);
   await nextFrame();
@@ -224,34 +233,59 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
   await nextFrame();
   const site = buildSite(mats, lowEnd);
   scene.add(site.group);
-  // gentle wind in the palms, olives and cypresses
-  const palmsObj = site.group.getObjectByName('palms') as THREE.InstancedMesh;
-  const vegMat = palmsObj.material as THREE.MeshStandardMaterial;
-  vegMat.customProgramCacheKey = () => 'veg-wind';
-  vegMat.onBeforeCompile = (s) => {
-    s.uniforms.uTime = waterUniforms.uTime;
-    s.vertexShader = s.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform float uTime;')
-      .replace(
-        '#include <begin_vertex>',
-        `#include <begin_vertex>
-        #ifdef USE_INSTANCING
-          vec3 ip = instanceMatrix[3].xyz;
-        #else
-          vec3 ip = vec3(0.0);
-        #endif
-        float hh = max(position.y, 0.0);
-        float bend = hh * hh * 0.0028;
-        float gust = 0.6 + 0.4 * sin(uTime * 0.35 + ip.x * 0.01);
-        transformed.x += (sin(uTime * 1.25 + ip.x * 0.31 + ip.z * 0.17) * bend + sin(uTime * 3.4 + ip.z) * bend * 0.22) * gust;
-        transformed.z += cos(uTime * 1.05 + ip.z * 0.27) * bend * 0.55 * gust;`,
-      );
+  // gentle wind in every plant species (tips move more than trunks; gusts vary across the site)
+  const windify = (mat: THREE.Material, key: string) => {
+    const prev = mat.onBeforeCompile;
+    mat.customProgramCacheKey = () => 'veg-wind-' + key;
+    mat.onBeforeCompile = (s, r) => {
+      prev.call(mat, s, r);
+      s.uniforms.uTime = waterUniforms.uTime;
+      s.vertexShader = s.vertexShader
+        .replace('#include <common>', '#include <common>\nuniform float uTime;')
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+          #ifdef USE_INSTANCING
+            vec3 ip = instanceMatrix[3].xyz;
+          #else
+            vec3 ip = vec3(0.0);
+          #endif
+          float hh = max(position.y, 0.0);
+          float bend = hh * hh * 0.0028;
+          float gust = 0.6 + 0.4 * sin(uTime * 0.35 + ip.x * 0.01);
+          transformed.x += (sin(uTime * 1.25 + ip.x * 0.31 + ip.z * 0.17) * bend + sin(uTime * 3.4 + ip.z) * bend * 0.22) * gust;
+          transformed.z += cos(uTime * 1.05 + ip.z * 0.27) * bend * 0.55 * gust;`,
+        );
+    };
+    mat.needsUpdate = true;
   };
+  const palmsObj = site.group.getObjectByName('palms') as THREE.InstancedMesh;
+  site.group.traverse((o) => {
+    if (/^(palms|olives|cypress|shrubs-)/.test(o.name)) windify((o as THREE.Mesh).material as THREE.Material, o.name);
+  });
   progress(0.55);
   await nextFrame();
   const region = buildRegion(mats, lowEnd);
   scene.add(region.group);
   const rocksObj = region.group.getObjectByName('rocks') as THREE.Mesh | undefined;
+  const terraceWalls = region.group.getObjectByName('terrace-walls') as THREE.Mesh | undefined;
+  if (terraceWalls) triplanar(terraceWalls.material as THREE.MeshStandardMaterial, bank.get('rock'), { scale: 1 / 2.5, mode: 'detail', strength: 0.9, normal: tier === 'low' ? 0 : 0.8 });
+  // olive rows on the hillside terraces (leaf-card olives)
+  if (region.grovePts.length) {
+    const olivePlant = makeOlive();
+    const grove = new THREE.InstancedMesh(olivePlant.geometry, olivePlant.material, region.grovePts.length);
+    grove.customDepthMaterial = olivePlant.material.userData.customDepthMaterial as THREE.Material;
+    const gm = new THREE.Matrix4(), gq = new THREE.Quaternion();
+    region.grovePts.forEach((p, i) => {
+      const sc = 0.8 + ((i * 37) % 10) / 25;
+      gm.compose(new THREE.Vector3(p.x, heightAt(p.x, p.z) - 0.1, p.z), gq.setFromAxisAngle(v(0, 1, 0), i * 2.1), v(sc, sc, sc));
+      grove.setMatrixAt(i, gm);
+    });
+    grove.name = 'grove-olives';
+    grove.castShadow = !lowEnd;
+    windify(olivePlant.material, 'grove');
+    region.group.add(grove);
+  }
   if (rocksObj) triplanar(rocksObj.material as THREE.MeshStandardMaterial, bank.get('rock'), { scale: 1 / 7, mode: 'detail', strength: 0.85, normal: tier === 'low' ? 0 : 0.9 });
   progress(0.65);
   await nextFrame();
@@ -377,10 +411,12 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
   /* ------------------------------ Camera poses ------------------------------ */
   const slotOf = (id: string) => B.slots.find((s) => s.unit.id === id)!;
   const showFront = showSlot.facade.clone();
+  const regSlot = slotOf('B-3.2');
+  const regEye = regSlot.facade.clone().addScaledVector(regSlot.normal, 1.0).add(v(0, 0.1, 0));
   const n = showSlot.normal;
   const poses: Record<string, Pose> = {
-    hero: { p: v(175, 92, 375), t: v(-6, -4, 28), off: [0, 0], offM: [0.06, 0.04] },
-    location: { p: v(-215, 120, 210), t: v(10, 0, 20), off: [0.14, 0], offM: [0, -0.14] },
+    hero: { p: v(104, 26, 132), t: v(-18, 14, -6), off: [0, 0], offM: [0.08, 0] },
+    location: { p: v(-150, 78, 300), t: v(20, 24, -160), off: [0.14, 0], offM: [0, -0.14] },
     homes: { p: v(-8, 42, 158), t: v(0, 12, -2), fit: 160, off: [-0.17, 0], offM: [0, -0.3] },
     inside: { p: showFront.clone().addScaledVector(n, 24).add(v(-6, 3.5, 0)), t: showFront.clone().add(v(0, -0.4, 0)), off: [0.15, 0], offM: [0, -0.2] },
     pool: { p: v(-36, 20, 60), t: v(2, 6, 17), off: [0.14, 0], offM: [0, -0.18] },
@@ -389,8 +425,8 @@ export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
     parking: { p: v(-112, 48, -22), t: v(12, 2, -50), off: [-0.14, 0], offM: [0, -0.18] },
     garage: { p: v(-66, 13, -60), t: v(-34, 2.5, -44), off: [0.14, 0], offM: [0, -0.18] },
     beach: { p: v(30, 14, 110), t: v(0, 7, 60), off: [0, 0], offM: [0, -0.1] },
-    // final chapter: the whole model at sunset from the sea side, wordmark on the plinth in view
-    register: { p: v(-120, 70, 360), t: v(10, -2, 40), off: [0.2, 0], offM: [0, -0.18] },
+    // final chapter: a penthouse terrace looking out over the bay at sunset
+    register: { p: regEye, t: regEye.clone().add(v(-62, -9, 100)), off: [0, 0], offM: [0, 0] },
   };
   const isMobile = () => innerWidth < 761;
   const fitted = (pose: Pose, out: { p: V3; t: V3 }) => {
