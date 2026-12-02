@@ -1,0 +1,84 @@
+{
+ "pins": [
+  {
+   "id": "bld-A",
+   "title": "Casa Poniente",
+   "subtitle": "13 of 16 homes available",
+   "kind": "building"
+  },
+  {
+   "id": "bld-B",
+   "title": "Casa Centro",
+   "subtitle": "5 of 12 homes available",
+   "kind": "building"
+  },
+  {
+   "id": "bld-C",
+   "title": "Casa Levante",
+   "subtitle": "5 of 12 homes available",
+   "kind": "building"
+  },
+  {
+   "id": "pool",
+   "title": "Pool & sun deck",
+   "subtitle": "25 m · facing the sea",
+   "kind": "amenity"
+  },
+  {
+   "id": "gardens",
+   "title": "Gardens",
+   "subtitle": "Olives, lavender, palms",
+   "kind": "amenity"
+  },
+  {
+   "id": "gym",
+   "title": "Gym pavilion",
+   "subtitle": "Opens onto the garden",
+   "kind": "amenity"
+  },
+  {
+   "id": "beach",
+   "title": "Beach gate",
+   "subtitle": "3 min to the sand",
+   "kind": "amenity"
+  },
+  {
+   "id": "parking",
+   "title": "Solar car park",
+   "subtitle": "40 spaces · EV charging",
+   "kind": "parking"
+  },
+  {
+   "id": "garage",
+   "title": "Private garage",
+   "subtitle": "Underground · lift to every floor",
+   "kind": "parking"
+  }
+ ],
+ "landmarks": [
+  {
+   "id": "home",
+   "title": "Lumaral",
+   "time": "The residences",
+   "home": true
+  },
+  {
+   "id": "beach",
+   "title": "The beach",
+   "time": "3 min walk",
+   "home": false
+  },
+  {
+   "id": "promenade",
+   "title": "Seafront promenade",
+   "time": "At the garden gate",
+   "home": false
+  },
+  {
+   "id": "hills",
+   "title": "Hillside trails",
+   "time": "10 min walk",
+   "home": false
+  }
+ ]
+}

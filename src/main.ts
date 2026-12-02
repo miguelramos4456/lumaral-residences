@@ -1,6 +1,7 @@
 import './styles.css';
 import { UNITS, BUILDINGS, fmtPrice, floorName, STATUS_LABEL, SHOW_UNIT_ID, type Unit } from './data/units';
 import { floorPlanSVG } from './ui/floorplan';
+import { setupChrome } from './ui/chrome';
 
 export interface WorldApi {
   focusUnit(id: string | null): void;
@@ -10,7 +11,6 @@ export interface WorldApi {
   exitInterior(): void;
   goRoom(id: string): void;
   setLighting(mode: 'day' | 'sunset'): void;
-  explore(on: boolean): void;
   openPoi(id: string): void;
   closePoi(): void;
 }
@@ -25,7 +25,6 @@ export interface AppHooks {
   onHeading?(yaw: number): void;
   onChapter?(name: string): void;
   onBuildingFilter?(b: string): void;
-  onExplore?(active: boolean): void;
 }
 
 const $ = <T extends Element = HTMLElement>(s: string, r: ParentNode = document) => r.querySelector(s) as T;
@@ -110,7 +109,7 @@ function renderDetail(u: Unit | null) {
     </div>
     <div class="ud-actions">
       ${sold ? '' : `<a class="btn btn-accent" href="#register" data-unit="${u.id}">Register for ${u.id}</a>`}
-      ${u.type.id === '2B' && html.classList.contains('webgl') ? `<a class="btn btn-ghost" href="#inside">See the show apartment</a>` : ''}
+      ${u.type.id === '2B' ? `<a class="btn btn-ghost" href="#inside">See the show apartment</a>` : ''}
     </div>`;
   $('.ud-close', detail).addEventListener('click', () => pick(null, 'list'));
   const reg = detail.querySelector<HTMLAnchorElement>('[data-unit]');
@@ -245,41 +244,31 @@ function setupPanels() {
   }
 }
 
-/* ---------- Experience selection ---------- */
+/* ---------- The tour (live scene, src/live) ---------- */
 const html = document.documentElement;
-const base = import.meta.env.BASE_URL;
-function loadStills() {
-  $$<HTMLImageElement>('img[data-src]').forEach((img) => (img.src = base + img.dataset.src!.replace(/^\//, '')));
-}
 
 const intro = $('#intro');
 const enterBtn = $<HTMLButtonElement>('#enter');
 const needle = $<SVGGElement>('.cmp-needle');
 let currentStation = 0;
+const chrome = setupChrome();
 const enterLabel = $('.enter-label', intro);
+const enterPct = $('.enter-pct', intro);
 const liftIntro = () => {
   html.classList.remove('is-loading');
   html.classList.add('is-ready');
   setTimeout(() => intro.setAttribute('hidden', ''), 1800);
 };
 
-if (html.classList.contains('no3d')) {
-  loadStills();
-  if (html.classList.contains('can3d')) {
-    // reduced-motion visitor with WebGL: offer the 3D, never force it
-    const a = document.createElement('a');
-    a.className = 'btn btn-ghost';
-    a.href = '?3d=1';
-    a.textContent = 'Load the interactive 3D tour';
-    $('.cta-row').appendChild(a);
-  }
-} else {
-  const steps = ['Preparing the residences', 'Laying the terraces', 'Planting the gardens', 'Filling the pool', 'Setting the evening light'];
+{
+  // short steps: the label truncates rather than run past the pill; the percentage has its own slot
+  const steps = ['Preparing', 'Laying the terraces', 'Planting the gardens', 'Filling the pool', 'Evening light'];
   const boot = () => {
     html.classList.add('is-loading');
     enterBtn.setAttribute('aria-disabled', 'true');
-    enterLabel.textContent = 'Preparing the residences';
-    import('./scene/world')
+    enterLabel.textContent = steps[0];
+    enterPct.textContent = '0%';
+    import('./live/world')
       .then(({ startWorld }) =>
         startWorld({
           onUnitPicked: (id) => pick(id, '3d'),
@@ -288,38 +277,28 @@ if (html.classList.contains('no3d')) {
             $('#step-inside').hidden = inside;
             $('.look-hint').hidden = !inside;
           },
-          onLighting: (mode) => {
-            $('.light-toggle').dataset.mode = mode;
-            $$('.lt-opt').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
-          },
+          onLighting: () => {},
           onInfo: (id) => showInfo(id),
           onStation: (i) => {
             currentStation = i < 0 ? 0 : i;
             $$<HTMLButtonElement>('.st-item').forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.st! === i)));
           },
-          onHeading: (yaw) => { needle.style.transform = `rotate(${(-yaw * 180) / Math.PI}deg)`; },
+          onHeading: (yaw) => { needle.style.transform = `rotate(${(-yaw * 180) / Math.PI}deg)`; chrome.setHeading(yaw); },
           onChapter: (name) => {
             const on = name === 'homes';
             $('#stations').hidden = !on;
             $('#compass').hidden = !on;
+            chrome.setView(name);
           },
           onBuildingFilter: (bld) => {
             bfilter = bld;
             setChip('bld', bld);
             applyRowFilter();
           },
-          onExplore: (on) => {
-            html.classList.toggle('is-exploring', on);
-            $('#explore-hud').hidden = !on;
-            $('#explore-btn').setAttribute('aria-pressed', String(on));
-            // hidden chapter content must not stay keyboard-focusable while exploring
-            ($('#main') as HTMLElement & { inert: boolean }).inert = on;
-            if (on) $<HTMLButtonElement>('#explore-exit').focus({ preventScroll: true });
-            else $<HTMLButtonElement>('#explore-btn').focus({ preventScroll: true });
-          },
           onProgress: (p) => {
             enterBtn.style.setProperty('--p', p.toFixed(3));
-            enterLabel.textContent = `${steps[Math.min(steps.length - 1, Math.floor(p * steps.length))]} · ${Math.round(p * 100)}%`;
+            enterLabel.textContent = steps[Math.min(steps.length - 1, Math.floor(p * steps.length))];
+            enterPct.textContent = `${Math.round(p * 100)}%`;
           },
         }),
       )
@@ -327,13 +306,6 @@ if (html.classList.contains('no3d')) {
         world = api;
         setupPanels();
         liftIntro();
-        $('.light-toggle').hidden = false;
-        const eb = $('#explore-btn');
-        eb.hidden = false;
-        eb.addEventListener('click', () => api.explore(!html.classList.contains('is-exploring')));
-        $('#hero-explore').addEventListener('click', () => api.explore(true));
-        $('#explore-exit').addEventListener('click', () => api.explore(false));
-        $$('.lt-opt').forEach((b) => b.addEventListener('click', () => api.setLighting(b.dataset.mode as 'day' | 'sunset')));
         $('#step-inside').addEventListener('click', () => api.enterInterior());
         $('#step-out').addEventListener('click', () => api.exitInterior());
         $$('#rooms [data-room]').forEach((b) => b.addEventListener('click', () => api.goRoom(b.dataset.room!)));
@@ -346,13 +318,12 @@ if (html.classList.contains('no3d')) {
       })
       .catch((err) => {
         console.error(err);
-        html.classList.replace('webgl', 'no3d');
-        loadStills();
+        setupPanels();
         liftIntro();
       });
   };
-  // The intro (brand + Enter) is plain HTML and paints immediately. The 3D bundle is fetched and built
-  // only when the visitor engages: the Enter button or any scroll, tap or key press.
+  // The intro (brand + Enter) is plain HTML and paints immediately. The tour (a small script and the first
+  // render) loads when the visitor engages: the Enter button or any scroll, tap or key press.
   let started = false;
   const go = () => {
     if (started) return;
@@ -360,9 +331,7 @@ if (html.classList.contains('no3d')) {
     boot();
   };
   enterBtn.addEventListener('click', go);
-  // capture mode (renders the gallery stills) starts straight away
-  if (/[?&]shot=/.test(location.search)) go();
-  // only intentional engagement starts the 3D: pointer, wheel, touch, or a navigation key (not Tab)
+  // only intentional engagement starts the tour: pointer, wheel, touch, or a navigation key (not Tab)
   const evs = ['pointerdown', 'wheel', 'touchstart', 'keydown'];
   const navKeys = new Set(['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', ' ', 'End', 'Home', 'Enter']);
   const kick = (e: Event) => {
