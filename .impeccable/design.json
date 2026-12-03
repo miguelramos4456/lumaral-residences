@@ -1,0 +1,160 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-03T00:00:00Z",
+  "title": "Design System: Lumaral Residences",
+  "extensions": {
+    "colorMeta": {
+      "sun": { "role": "primary", "displayName": "Sun Amber", "canonical": "#e9a23b", "tonalRamp": ["oklch(15% 0.14 72)", "oklch(27% 0.14 72)", "oklch(39% 0.14 72)", "oklch(51% 0.14 72)", "oklch(63% 0.14 72)", "oklch(76% 0.14 72)", "oklch(86% 0.1 72)", "oklch(95% 0.04 72)"] },
+      "ink": { "role": "neutral", "displayName": "Drawing Ink", "canonical": "#111518", "tonalRamp": ["oklch(15% 0.008 230)", "oklch(19% 0.008 230)", "oklch(27% 0.008 230)", "oklch(39% 0.008 230)", "oklch(51% 0.008 230)", "oklch(63% 0.008 230)", "oklch(86% 0.008 230)", "oklch(95% 0.008 230)"] },
+      "ink-soft": { "role": "neutral", "displayName": "Ink Soft", "canonical": "rgba(17, 21, 24, 0.72)" },
+      "ink-fine": { "role": "neutral", "displayName": "Ink Fine", "canonical": "rgba(17, 21, 24, 0.64)" },
+      "rule": { "role": "neutral", "displayName": "Hairline", "canonical": "rgba(17, 21, 24, 0.12)" },
+      "rule-2": { "role": "neutral", "displayName": "Rule", "canonical": "rgba(17, 21, 24, 0.26)" },
+      "rule-3": { "role": "neutral", "displayName": "Strong Rule", "canonical": "rgba(17, 21, 24, 0.5)" },
+      "paper": { "role": "neutral", "displayName": "Sheet Paper", "canonical": "#f6f6f3", "tonalRamp": ["oklch(15% 0.004 105)", "oklch(27% 0.004 105)", "oklch(39% 0.004 105)", "oklch(51% 0.004 105)", "oklch(63% 0.004 105)", "oklch(75% 0.004 105)", "oklch(86% 0.004 105)", "oklch(97% 0.004 105)"] },
+      "paper-2": { "role": "neutral", "displayName": "Paper Shade", "canonical": "#ebebe7" },
+      "acrylic": { "role": "neutral", "displayName": "Frosted Acrylic", "canonical": "rgba(246, 246, 243, 0.96)" },
+      "acrylic-hi": { "role": "neutral", "displayName": "Acrylic High", "canonical": "rgba(248, 248, 246, 0.98)" },
+      "light": { "role": "neutral", "displayName": "Scene White", "canonical": "#ffffff" },
+      "light-soft": { "role": "neutral", "displayName": "Scene White Soft", "canonical": "rgba(255, 255, 255, 0.86)" },
+      "light-rule": { "role": "neutral", "displayName": "Scene White Rule", "canonical": "rgba(255, 255, 255, 0.42)" },
+      "error-sienna": { "role": "tertiary", "displayName": "Error Sienna", "canonical": "#a5564b", "tonalRamp": ["oklch(15% 0.1 30)", "oklch(27% 0.1 30)", "oklch(39% 0.1 30)", "oklch(54% 0.1 30)", "oklch(63% 0.09 30)", "oklch(75% 0.07 30)", "oklch(86% 0.04 30)", "oklch(95% 0.015 30)"] },
+      "plan-night": { "role": "neutral", "displayName": "Plan Night", "canonical": "#f0f0ec" },
+      "plan-wet": { "role": "neutral", "displayName": "Plan Wet", "canonical": "#e6eef0" }
+    },
+    "typographyMeta": {
+      "display": { "displayName": "Display", "purpose": "The hero headline only; emphasis by weight 480." },
+      "headline": { "displayName": "Headline", "purpose": "Plate headings and the gallery heading." },
+      "title": { "displayName": "Title", "purpose": "Captions, sub-headings, the unit id." },
+      "figure": { "displayName": "Figure", "purpose": "Prices and info-card titles." },
+      "body": { "displayName": "Body", "purpose": "Plate copy and ledes." },
+      "label": { "displayName": "Engraved Caps", "purpose": "Chapter names, form labels, legend, table heads, figcaptions, status pills." },
+      "button": { "displayName": "Button Caps", "purpose": "Button labels." },
+      "wordmark": { "displayName": "Wordmark", "purpose": "The LUMARAL brand word in header, intro and footer." },
+      "measure": { "displayName": "Measure", "purpose": "Every measurement: bearing, counts, areas, prices in the table, travel times, plan dimensions." }
+    },
+    "shadows": [
+      { "name": "lift", "value": "0 34px 80px -40px rgba(5, 9, 13, 0.6), 0 2px 8px -3px rgba(5, 9, 13, 0.2)", "purpose": "Every acrylic sheet over the scene: plates, info card, stations strip, compass." },
+      { "name": "tag", "value": "0 10px 24px -14px rgba(5, 9, 13, 0.6)", "purpose": "Small callouts in the scene: labels and hotspots." },
+      { "name": "sheet-edge-mobile", "value": "0 -20px 50px -30px rgba(5, 9, 13, 0.6)", "purpose": "Bottom sheets on phones." },
+      { "name": "halo-ring", "value": "0 0 0 3px var(--paper), 0 0 0 4px var(--rule-2)", "purpose": "The sun dot's paper ring and hairline." },
+      { "name": "acrylic-blur", "value": "backdrop-filter: blur(24px) saturate(0.6)", "purpose": "Frosting on every plate and the rail (22px on the rail, 18-20px on small strips)." }
+    ],
+    "motion": [
+      { "name": "out", "value": "cubic-bezier(0.16, 1, 0.3, 1)", "purpose": "Settling: sun marker, arrows, baseline line-draws, button colour." },
+      { "name": "ease", "value": "cubic-bezier(0.77, 0, 0.18, 1)", "purpose": "Sheet moves: intro lift, mobile drawer, menu toggle." },
+      { "name": "plate-fade", "value": "opacity 0.7s ease 0.1s (out: 0.45s); children opacity 0.5s, delay i * 60ms + 220ms", "purpose": "The only way plates and their contents appear." },
+      { "name": "line-draw", "value": "transform scaleX 0.55s var(--out), transform-origin left", "purpose": "Ink line across a field baseline on focus, under a chosen viewpoint, along the Enter plate as the scene loads." },
+      { "name": "reduced-motion", "value": "animations off, transitions 0.01ms", "purpose": "prefers-reduced-motion: reduce." }
+    ],
+    "breakpoints": [
+      { "name": "phone", "value": "760px" },
+      { "name": "narrow-desktop", "value": "1100px" },
+      { "name": "small-phone", "value": "480px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Ink drafting tab on acrylic or paper; the main action.",
+      "html": "<button class=\"ds-btn ds-btn-primary\">Register interest<svg class=\"ds-arrow\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M4 12h15M14 6l6 6-6 6\"/></svg></button>",
+      "css": ".ds-btn { display: inline-flex; align-items: center; gap: 14px; min-height: 52px; padding: 0 24px; border-radius: 2px; border: 1px solid transparent; font-family: Archivo, system-ui, sans-serif; font-stretch: 125%; font-weight: 560; text-transform: uppercase; font-size: 0.66rem; letter-spacing: 0.2em; cursor: pointer; transition: background-color 0.35s cubic-bezier(0.16,1,0.3,1), color 0.35s, border-color 0.35s; } .ds-btn-primary { background: #111518; color: #f6f6f3; } .ds-btn-primary:hover { background: #2b3238; } .ds-btn:active { transform: translateY(1px); } .ds-btn:focus-visible { outline: 1.5px solid currentColor; outline-offset: 3px; } .ds-arrow { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.5s cubic-bezier(0.16,1,0.3,1); } .ds-btn:hover .ds-arrow { transform: translateX(4px); }"
+    },
+    {
+      "name": "Ghost Button",
+      "kind": "button",
+      "refersTo": "button-ghost",
+      "description": "Outline tab for the secondary action on acrylic.",
+      "html": "<button class=\"ds-btn-ghost\">See the show apartment</button>",
+      "css": ".ds-btn-ghost { display: inline-flex; align-items: center; min-height: 52px; padding: 0 24px; border-radius: 2px; border: 1px solid rgba(17,21,24,0.5); background: transparent; color: #111518; font-family: Archivo, system-ui, sans-serif; font-stretch: 125%; font-weight: 560; text-transform: uppercase; font-size: 0.66rem; letter-spacing: 0.2em; cursor: pointer; transition: border-color 0.35s; } .ds-btn-ghost:hover { border-color: #111518; } .ds-btn-ghost:focus-visible { outline: 1.5px solid currentColor; outline-offset: 3px; }"
+    },
+    {
+      "name": "Scene Buttons",
+      "kind": "button",
+      "refersTo": "button-on-scene",
+      "description": "The hero pair set straight on the render: white block and white outline.",
+      "html": "<div class=\"ds-scene\"><button class=\"ds-sb ds-sb-solid\">Register interest</button><button class=\"ds-sb ds-sb-ghost\">Find your home</button></div>",
+      "css": ".ds-scene { display: flex; gap: 10px; padding: 24px; background: #3b3a33; } .ds-sb { min-height: 52px; padding: 0 24px; border-radius: 2px; border: 1px solid transparent; font-family: Archivo, system-ui, sans-serif; font-stretch: 125%; font-weight: 560; text-transform: uppercase; font-size: 0.66rem; letter-spacing: 0.2em; cursor: pointer; transition: background-color 0.35s, border-color 0.35s; } .ds-sb-solid { background: #fff; color: #111518; } .ds-sb-solid:hover { background: #ecebe6; } .ds-sb-ghost { background: transparent; color: #fff; border-color: rgba(255,255,255,0.42); } .ds-sb-ghost:hover { border-color: #fff; background: rgba(255,255,255,0.08); } .ds-sb:focus-visible { outline: 1.5px solid currentColor; outline-offset: 3px; }"
+    },
+    {
+      "name": "Filter Strip",
+      "kind": "chip",
+      "refersTo": "chip",
+      "description": "Chips joined into one hairline-divided segmented strip; selected is ink.",
+      "html": "<div class=\"ds-filters\"><button class=\"ds-chip is-on\" aria-pressed=\"true\">All</button><button class=\"ds-chip\" aria-pressed=\"false\">Casa Levante</button><button class=\"ds-chip\" aria-pressed=\"false\">2 bed</button></div>",
+      "css": ".ds-filters { display: flex; width: fit-content; border: 1px solid rgba(17,21,24,0.26); border-radius: 2px; } .ds-chip { min-height: 34px; padding: 0 11px; border: 0; background: transparent; color: rgba(17,21,24,0.72); font-family: Archivo, system-ui, sans-serif; font-weight: 560; text-transform: uppercase; font-size: 0.64rem; letter-spacing: 0.1em; cursor: pointer; transition: background-color 0.25s, color 0.25s; } .ds-chip + .ds-chip { border-left: 1px solid rgba(17,21,24,0.26); } .ds-chip:hover { background: rgba(17,21,24,0.05); color: #111518; } .ds-chip.is-on { background: #111518; color: #f6f6f3; } .ds-chip:focus-visible { outline: 1.5px solid #111518; outline-offset: 3px; }"
+    },
+    {
+      "name": "Baseline Field",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "No box: an engraved label over an ink baseline; focus draws a 2px ink line across.",
+      "html": "<label class=\"ds-field\"><span class=\"ds-label\">Email</span><input class=\"ds-input\" type=\"email\" placeholder=\"you@example.com\"></label>",
+      "css": ".ds-field { position: relative; display: flex; flex-direction: column; gap: 4px; max-width: 320px; } .ds-label { font-family: Archivo, system-ui, sans-serif; font-stretch: 125%; font-weight: 560; text-transform: uppercase; font-size: 0.64rem; letter-spacing: 0.14em; color: rgba(17,21,24,0.72); } .ds-input { min-height: 44px; padding: 0; border: 0; border-bottom: 1px solid rgba(17,21,24,0.5); border-radius: 0; background: transparent; font: 400 16px Archivo, system-ui, sans-serif; color: #111518; outline: none; } .ds-input::placeholder { color: rgba(17,21,24,0.5); } .ds-field::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: #111518; transform: scaleX(0); transform-origin: left; transition: transform 0.55s cubic-bezier(0.16,1,0.3,1); } .ds-field:focus-within::after { transform: scaleX(1); }"
+    },
+    {
+      "name": "Acrylic Plate",
+      "kind": "card",
+      "refersTo": "plate",
+      "description": "Frosted acrylic sheet over the scene with Lift and an inset hairline frame; holds a chapter's content.",
+      "html": "<div class=\"ds-stage\"><article class=\"ds-plate\"><h2>Between the mountains and the bay.</h2><p>A schedule of travel times, set like a drawing.</p><ul class=\"ds-times\"><li><span>Beach</span><b>3 min</b></li><li><span>Airport</span><b>35 min</b></li></ul></article></div>",
+      "css": ".ds-stage { padding: 32px; background: linear-gradient(135deg, #6b5a3e, #2c3a3f); } .ds-plate { position: relative; width: min(440px, 100%); padding: 34px 34px 28px; border-radius: 2px; color: #111518; background: rgba(246,246,243,0.96); backdrop-filter: blur(24px) saturate(0.6); box-shadow: 0 34px 80px -40px rgba(5,9,13,0.6), 0 2px 8px -3px rgba(5,9,13,0.2); font-family: Archivo, system-ui, sans-serif; } .ds-plate::after { content: ''; position: absolute; inset: 8px; border: 1px solid rgba(17,21,24,0.12); pointer-events: none; } .ds-plate h2 { margin: 0 0 0.55em; font-weight: 300; font-stretch: 116%; font-size: 2.2rem; line-height: 1.04; letter-spacing: -0.02em; } .ds-plate p { color: rgba(17,21,24,0.72); line-height: 1.62; } .ds-times { list-style: none; padding: 0; margin: 1.5rem 0 0; border-top: 1px solid rgba(17,21,24,0.26); } .ds-times li { display: flex; justify-content: space-between; align-items: baseline; padding: 0.68rem 0; border-bottom: 1px solid rgba(17,21,24,0.12); } .ds-times span { font-stretch: 125%; font-weight: 560; text-transform: uppercase; font-size: 0.64rem; letter-spacing: 0.12em; color: rgba(17,21,24,0.72); } .ds-times b { font-family: 'Martian Mono', ui-monospace, monospace; font-weight: 380; font-size: 0.72rem; }"
+    },
+    {
+      "name": "Title-Block Rail",
+      "kind": "nav",
+      "refersTo": "rail",
+      "description": "Chapters hang from one hairline scale; ticks in line form (ahead dotted, done solid, current long) with the sun dot beside the current chapter; mono readings below.",
+      "html": "<nav class=\"ds-rail\"><div class=\"ds-scale\"><span class=\"ds-sun\" style=\"top:61px\"></span><a data-state=\"past\" href=\"#\">Arrival</a><a aria-current=\"true\" href=\"#\">The homes</a><a href=\"#\">Register</a></div><div class=\"ds-read\"><p><span>Heading</span><b>318&deg; NW</b></p><p><span>Available</span><b>23 of 40</b></p></div></nav>",
+      "css": ".ds-rail { width: 216px; padding: 28px; background: rgba(246,246,243,0.96); backdrop-filter: blur(22px) saturate(0.6); box-shadow: -1px 0 0 rgba(17,21,24,0.12); color: #111518; font-family: Archivo, system-ui, sans-serif; } .ds-scale { position: relative; display: flex; flex-direction: column; padding-left: 26px; margin-bottom: 28px; } .ds-scale::before { content: ''; position: absolute; left: 0; top: 6px; bottom: 6px; width: 1px; background: rgba(17,21,24,0.26); } .ds-scale a { position: relative; padding: 10px 0; text-decoration: none; color: rgba(17,21,24,0.64); font-stretch: 125%; font-weight: 560; text-transform: uppercase; font-size: 0.64rem; letter-spacing: 0.12em; transition: color 0.3s; } .ds-scale a::before { content: ''; position: absolute; left: -26px; top: 50%; width: 20px; height: 1px; background: repeating-linear-gradient(90deg, rgba(17,21,24,0.42) 0 2px, transparent 2px 5px); transform: scaleX(0.7); transform-origin: left; } .ds-scale a[data-state='past']::before { background: rgba(17,21,24,0.5); } .ds-scale a[aria-current]::before { background: #111518; transform: none; } .ds-scale a:hover, .ds-scale a[aria-current] { color: #111518; } .ds-scale a:focus-visible { outline: 1.5px solid currentColor; outline-offset: 3px; } .ds-sun { position: absolute; left: -4px; width: 9px; height: 9px; margin-top: -4.5px; border-radius: 50%; background: #e9a23b; box-shadow: 0 0 0 3px #f6f6f3, 0 0 0 4px rgba(17,21,24,0.26); } .ds-read { border-top: 1px solid rgba(17,21,24,0.26); } .ds-read p { margin: 0; display: flex; justify-content: space-between; align-items: baseline; padding: 9px 0; border-bottom: 1px solid rgba(17,21,24,0.12); } .ds-read span { font-stretch: 125%; font-weight: 560; text-transform: uppercase; font-size: 0.64rem; letter-spacing: 0.12em; color: rgba(17,21,24,0.64); } .ds-read b { font-family: 'Martian Mono', ui-monospace, monospace; font-weight: 380; font-size: 0.68rem; font-variant-numeric: tabular-nums; }"
+    },
+    {
+      "name": "Status Pill and Legend",
+      "kind": "custom",
+      "refersTo": "status-pill",
+      "description": "Status as line form: available a filled dot, reserved a ring, sold a struck dash.",
+      "html": "<div class=\"ds-legend\"><span class=\"ds-pill\"><i class=\"ds-dot av\"></i>Available</span><span class=\"ds-pill\"><i class=\"ds-dot re\"></i>Reserved</span><span class=\"ds-pill\"><i class=\"ds-dot so\"></i>Sold</span></div>",
+      "css": ".ds-legend { display: flex; gap: 10px; } .ds-pill { display: inline-flex; align-items: center; gap: 0.5rem; padding: 5px 10px; border: 1px solid rgba(17,21,24,0.26); border-radius: 2px; color: #111518; font-family: Archivo, system-ui, sans-serif; font-stretch: 125%; font-weight: 560; text-transform: uppercase; font-size: 0.64rem; letter-spacing: 0.12em; } .ds-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; } .ds-dot.av { background: #111518; } .ds-dot.re { box-shadow: inset 0 0 0 1.2px #111518; } .ds-dot.so { width: 10px; height: 1.2px; border-radius: 0; background: rgba(17,21,24,0.64); }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Solar Study",
+    "overview": "The interface is a drawing set laid over a building. The live golden-hour render is the subject; everything else is sheet material set on top of it: frosted white acrylic plates with an ink hairline frame inside the edge, a title-block rail down the right side, and a single sun dot that marks where you are. The scene carries all the colour and all the atmosphere. The chrome carries none, so that the render reads as the product and the interface reads as its annotation.\n\nDensity is low and deliberate, like a well-set architectural sheet. Headlines are wide and light; labels are engraved wide caps; every figure (bearing, price, area, travel time) is set in a monospace measurement face with tabular numerals. Status and state are drawn as line form (solid, ring, struck, dashed) before they are ever coloured. Corners are square to within 2px, surfaces are flat acrylic over a soft drop, and motion is a quiet opacity fade.\n\nThe system rejects the category's dark brochure: serif headlines, gold accents, grain, glow and scroll theatrics. It is pristine and architectural by the owner's binding decision.",
+    "keyCharacteristics": [
+      "One colour on chrome: the sun dot. Ink, paper and acrylic do everything else.",
+      "Frosted acrylic plates (96-98% paper, 22-24px blur, 0.6 saturation) with an inset 8px hairline frame.",
+      "Wide light Archivo for display, wide engraved caps for labels, Martian Mono for every measurement.",
+      "Square 2px corners; dots are the only round forms.",
+      "State as line form: solid, long, dashed, ringed, struck.",
+      "Motion is an opacity fade; the only drawn motions are ink lines drawing along a baseline."
+    ],
+    "rules": [
+      { "name": "The One Sun Rule", "body": "The sun amber is the only hue on the interface and it appears as a dot or a fine line, never as a fill, a button or text. If a second colour wants onto the chrome, it is wrong.", "section": "colors" },
+      { "name": "The Line Before Colour Rule", "body": "Status is drawn, not tinted: available is a filled ink dot, reserved an ink ring, sold a struck dash; on the buildings, available is frosted white, reserved a dashed outline, sold denser and fainter. Colour may never be the only carrier of state.", "section": "colors" },
+      { "name": "The Measured Figure Rule", "body": "Every number a buyer reads as a measurement (bearing, area, distance, count, dimension) is in Martian Mono with tabular numerals. Headline prices are the one exception: they are figures, set in light wide Archivo.", "section": "typography" },
+      { "name": "The Engraved Caps Rule", "body": "Uppercase only ever appears at weight 560, 0.08-0.2em tracking and 0.64-0.66rem, at 125% width; cramped controls (chips, viewpoint names, spec terms, the rail button) drop to normal width. Never set caps at body size; the wordmark is the only exception.", "section": "typography" },
+      { "name": "The Acrylic Rule", "body": "Anything set over the scene is frosted paper at 96-98% with blur and desaturation, carries Lift, and (if it holds reading content) an inset 8px hairline frame. Nothing over the scene is dark glass.", "section": "elevation" },
+      { "name": "The No Glow Rule", "body": "Shadows are cool, neutral and soft, used only for lift and legibility over the render. No coloured shadows, no glow around the sun, no grain overlay.", "section": "elevation" }
+    ],
+    "dos": [
+      "Do keep the sun amber to dots and fine lines: the rail marker, the mark, hotspot and building pin centres, plan glazing.",
+      "Do set every plate over the scene as frosted acrylic (96-98% paper, 22-24px blur, saturate 0.6) with Lift and an inset 8px hairline frame.",
+      "Do draw state as line form (solid, ring, struck, dashed, long tick) and pair any colour with a shape.",
+      "Do set measurements in Martian Mono with tabular numerals, and labels in 125%-width caps at 0.64rem.",
+      "Do bring plates and their contents in with an opacity fade only (0.45-0.7s, children staggered 60ms).",
+      "Do use a drawing ink line (2px, scaleX from the left) for focus and selection on baselines and viewpoints.",
+      "Do keep corners at 2px, and go fully square only for phone bottom sheets."
+    ],
+    "donts": [
+      "Don't number chapters or sections anywhere: no 01-07, no \"01 / 07\", no counters beside chapter names.",
+      "Don't add scroll theatrics: no chapter-change wipe, no word-by-word heading rise, no blur-in, no cursor tilt.",
+      "Don't use serif headlines, gold accents, grain, glow or a dark-glass plate; that is the category brochure this system refuses.",
+      "Don't introduce a second chrome colour; the status tokens are line forms in ink, not traffic-light colours.",
+      "Don't put eyebrow or kicker labels above headings; a heading leads its plate.",
+      "Don't set caps at body size or above (the wordmark excepted), or set italic for emphasis (emphasis is weight 480).",
+      "Don't box the inputs; a field is a baseline."
+    ]
+  }
+}

@@ -13,3 +13,10 @@ blender/test/
 blender/web/
 blender/web-test/
 __pycache__/
+blender/textures/pbr/
+# raw scene exports (export_scene.py); the published copy is public/scene/
+blender/scene-web/
+blender/scene-web-test/
+blender/scene-pub-test/
+# design-review screenshots (regenerate with blender/test/review-shots.mjs)
+.impeccable/review/

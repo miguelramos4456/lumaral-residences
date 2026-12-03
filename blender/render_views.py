@@ -2,7 +2,7 @@
 Lumaral Residences: render the website's stills (photo mode, gallery) from the Blender world
 (blender/out/lumaral.blend, made by blender/build_world.py).
 
-  blender -b -P blender/render_views.py -- [views or groups...] [--samples N] [--pct P] [--out DIR]
+  blender -b -P blender/render_views.py -- [views or groups...] [--samples N] [--pct P] [--out DIR] [--blend FILE]
 
 Groups: chapters, stations, rooms, all (default: all). Single views by name, e.g. hero st-east.
 Writes blender/renders/<view>.png at 1920x1080 (then: node scripts/publish-renders.mjs).
@@ -18,9 +18,10 @@ def opt(name, default):
 SAMPLES = int(opt('--samples', '96'))
 PCT = int(opt('--pct', '100'))  # resolution percentage, for quick tests
 OUT = os.path.abspath(opt('--out', os.path.join(ROOT, 'blender', 'renders')))
+BLEND = os.path.abspath(opt('--blend', os.path.join(ROOT, 'blender', 'out', 'lumaral.blend')))
 os.makedirs(OUT, exist_ok=True)
 
-bpy.ops.wm.open_mainfile(filepath=os.path.join(ROOT, 'blender', 'out', 'lumaral.blend'))
+bpy.ops.wm.open_mainfile(filepath=BLEND)
 scene = bpy.context.scene
 # worlds built before 2026-12-02 also carry orbit-NN and cube-<room>-<face> cameras for the retired viewer: skip them
 CAMS = {o['view']: o for o in bpy.data.objects
@@ -46,6 +47,10 @@ for dt in ('OPTIX', 'CUDA', 'HIP', 'ONEAPI'):
         pass
 scene.cycles.device = 'GPU' if gpu else 'CPU'
 scene.render.use_persistent_data = True  # build the BVH once, reuse it for every camera
+# smaller tiles hold less in GPU memory at once: the integrated GPU shares system RAM and a full-HD frame of the
+# master scene crashed Blender silently at the default tile size
+TILE = int(opt('--tile', '0'))
+if TILE: scene.cycles.use_auto_tile = True; scene.cycles.tile_size = TILE
 scene.render.resolution_x, scene.render.resolution_y = 1920, 1080
 scene.render.resolution_percentage = PCT
 scene.render.image_settings.file_format = 'PNG'

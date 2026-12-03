@@ -5,38 +5,48 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Lumaral Residences · Sea-view apartments, Costa del Sol (concept build)</title>
   <meta name="description" content="Lumaral Residences: 40 off-plan sea-view apartments with terraces and a pool, explored in photoreal 3D renders. Concept build by WorldOnOrbit. Fictional development, not a real property offer." />
-  <meta name="theme-color" content="#0E1B22" />
+  <meta name="theme-color" content="#05090D" />
   <link rel="canonical" href="https://miguelramos4456.github.io/lumaral-residences/" />
   <meta property="og:type" content="website" />
   <meta property="og:title" content="Lumaral Residences · 3D off-plan property website (concept build)" />
-  <meta property="og:description" content="A photoreal 3D website for a fictional Costa del Sol development: aerial tour, the setting, a unit picker on the renders, a 360° show apartment and amenities. Concept build by WorldOnOrbit. Fictional development, not a real property offer." />
+  <meta property="og:description" content="A photoreal 3D website for a fictional Costa del Sol development: aerial tour, the setting, a unit picker on the renders, a show apartment to walk through room by room, and amenities. Concept build by WorldOnOrbit. Fictional development, not a real property offer." />
   <meta property="og:image" content="https://miguelramos4456.github.io/lumaral-residences/og.jpg" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta property="og:url" content="https://miguelramos4456.github.io/lumaral-residences/" />
   <meta name="twitter:card" content="summary_large_image" />
   <link rel="icon" href="favicon.svg" type="image/svg+xml" />
-  <link rel="preload" href="fonts/marcellus-400.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="preload" href="fonts/manrope.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="fonts/archivo.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="fonts/martian-mono.woff2" as="font" type="font/woff2" crossorigin />
   <script>
     /* The tour is images + overlays and runs everywhere; reduced motion only drops the drifts and fades. */
     document.documentElement.className += ' js tour';
   </script>
 </head>
 <body>
+  <!--
+  THESIS: The interface is a solar study laid over the live model: pristine architectural sheets (frosted acrylic plates, a title-block rail) that frame the render the way a drawing set frames a building. It refuses the category's dark brochure of serif headline, gold accents and scroll theatrics.
+  OWN-WORLD: Frosted white acrylic (#F6F6F3 at 96-98% with blur) and ink (#111518) hairlines; one sun dot (#E9A23B) as the only colour on chrome. Wide light Archivo, engraved wide caps for labels, Martian Mono for measurements. Square 2px corners, no grain, no glow; motion is a quiet fade.
+  STORY: Buyers fly the evening scheme, read it like a drawing set, pick a home on the buildings and register.
+  FIRST VIEWPORT: Full-bleed golden-hour scene; bottom left a wide light headline, lede, white "Register interest" and outline "Find your home"; right edge the title-block rail: chapters, the sun marker, bearing and homes available.
+  FORM: Heliodon solar study, 3 of 7; seed 5979e2b0; revised by the owner to pristine and architectural.
+  FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance
+  -->
   <a class="skip" href="#homes">Skip to the homes list</a>
 
   <header class="top" id="top">
     <a class="brand" href="#hero" aria-label="Lumaral Residences, back to top">
       <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="13" r="6.5" /><path d="M3 21.5c4.5-2.6 8.5-2.6 13 0s8.5 2.6 13 0M3 26.5c4.5-2.6 8.5-2.6 13 0s8.5 2.6 13 0" /></svg>
-      <span>Lumaral</span>
+      <span class="brand-word">Lumaral</span>
     </a>
+    <p class="top-strip" aria-hidden="true"><span class="ts-ch"><i></i><span class="ts-t">Arrival</span></span><span class="rr-hdg">000&deg; N</span><span class="rr-free">&ndash;</span></p>
     <button class="rail-toggle" type="button" id="rail-toggle" aria-controls="rail" aria-expanded="false"><span class="sr-only">Menu</span><i></i><i></i></button>
   </header>
 
   <!-- Right-hand rail: the chapters -->
   <aside class="rail" id="rail" aria-label="Tour">
     <nav class="rail-nav" aria-label="Chapters">
+      <span class="rail-sun" aria-hidden="true"></span>
       <a href="#hero" data-sec="hero"><span class="rt">Arrival</span></a>
       <a href="#location" data-sec="location"><span class="rt">The setting</span></a>
       <a href="#homes" data-sec="homes"><span class="rt">The homes</span></a>
@@ -45,16 +55,19 @@
       <a href="#register" data-sec="register"><span class="rt">Register</span></a>
       <a href="#gallery" data-sec="gallery"><span class="rt">Gallery</span></a>
     </nav>
+    <div class="rail-read" aria-hidden="true">
+      <p><span class="rl">Heading</span><span class="rv"><svg class="rr-n" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 .8l3.2 10L6 8.4l-3.2 2.4z"/></svg><span class="rr-hdg">000&deg; N</span></span></p>
+      <p><span class="rl">Available</span><span class="rv rr-free">&ndash;</span></p>
+    </div>
     <a class="btn btn-accent btn-sm rail-cta" href="#register">Register interest</a>
   </aside>
-  <div class="wipe" aria-hidden="true"><span class="wipe-line"></span><span class="wipe-t"></span></div>
   <div class="scrim" aria-hidden="true"></div>
 
   <!-- Opens when a 3D pin or a building is clicked -->
   <aside class="info-card" id="info-card" aria-live="polite" hidden>
-    <button class="ic-close" type="button" aria-label="Close">&times;</button>
-    <p class="ic-kicker"></p>
+    <button class="ic-close" type="button" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     <h3 class="ic-title"></h3>
+    <p class="ic-kicker"></p>
     <p class="ic-text"></p>
     <dl class="ic-stats"></dl>
     <div class="ic-actions"></div>
@@ -69,7 +82,7 @@
     <button class="st-arrow" type="button" data-dir="1" aria-label="Next viewpoint"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
   </nav>
   <button class="compass" id="compass" type="button" aria-label="Compass: return to the sea-side view" hidden>
-    <svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="22"/><g class="cmp-needle"><path class="cmp-n" d="M24 7l4.5 17h-9z"/><path class="cmp-s" d="M24 41l-4.5-17h9z"/><text x="24" y="5.2">N</text></g></svg>
+    <svg viewBox="0 0 48 48" aria-hidden="true"><circle class="cmp-ring" cx="24" cy="24" r="22.5"/><circle class="cmp-ticks" cx="24" cy="24" r="19.5"/><g class="cmp-needle"><path class="cmp-n" d="M24 9.5l2.6 14.5h-5.2z"/><path class="cmp-s" d="M24 38.5l-2.6-14.5h5.2z"/><text x="24" y="7.2">N</text></g></svg>
   </button>
 
   <div id="stage"></div>
@@ -77,6 +90,13 @@
   <!-- Intro / loading screen: brand first, then the 3D loads behind it and the curtain lifts. -->
   <div class="intro" id="intro">
     <div class="intro-sky" aria-hidden="true"></div>
+    <div class="intro-dial" aria-hidden="true">
+      <svg class="intro-path" viewBox="0 0 200 100" ><path class="ip-arc" d="M0 100A100 100 0 0 1 200 100"/><path class="ip-cols" d="M56.50 100V82.4M65.00 100V82.4M73.50 100V82.4M96.00 100V82.4M104.00 100V82.4M126.50 100V86.8M135.00 100V86.8M143.50 100V86.8"/><path class="ip-bld" d="M48 100V82.4H82V100M45.8 95.6H84.2M45.8 91.2H84.2M45.8 86.8H84.2M45.8 82.4H84.2M88 100V82.4H112V100M85.8 95.6H114.2M85.8 91.2H114.2M85.8 86.8H114.2M85.8 82.4H114.2M118 100V86.8H152V100M115.8 95.6H154.2M115.8 91.2H154.2M115.8 86.8H154.2"/><path class="ip-ticks" d="M9.00 100.00L3.00 100.00M6.36 91.81L3.37 91.55M7.43 83.68L4.47 83.16M12.10 76.45L6.31 74.89M11.67 67.85L8.85 66.82M14.81 60.27L12.09 59.01M21.19 54.50L16.00 51.50M23.00 46.08L20.54 44.36M27.99 39.58L25.69 37.65M35.65 35.65L31.41 31.41M39.58 27.99L37.65 25.69M46.08 23.00L44.36 20.54M54.50 21.19L51.50 16.00M60.27 14.81L59.01 12.09M67.85 11.67L66.82 8.85M76.45 12.10L74.89 6.31M83.68 7.43L83.16 4.47M91.81 6.36L91.55 3.37M100.00 9.00L100.00 3.00M108.19 6.36L108.45 3.37M116.32 7.43L116.84 4.47M123.55 12.10L125.11 6.31M132.15 11.67L133.18 8.85M139.73 14.81L140.99 12.09M145.50 21.19L148.50 16.00M153.92 23.00L155.64 20.54M160.42 27.99L162.35 25.69M164.35 35.65L168.59 31.41M172.01 39.58L174.31 37.65M177.00 46.08L179.46 44.36M178.81 54.50L184.00 51.50M185.19 60.27L187.91 59.01M188.33 67.85L191.15 66.82M187.90 76.45L193.69 74.89M192.57 83.68L195.53 83.16M193.64 91.81L196.63 91.55M191.00 100.00L197.00 100.00"/></svg>
+      <span class="ip-lbl ip-e">E</span><span class="ip-lbl ip-s">S</span><span class="ip-lbl ip-w">W</span>
+      <span class="intro-arm"><span class="intro-sun"></span></span>
+    </div>
+    <div class="intro-ground" aria-hidden="true"></div>
+    <div class="intro-frame" aria-hidden="true"></div>
     <div class="intro-inner">
       <div class="intro-brand">
         <svg class="intro-mark" viewBox="0 0 64 64" aria-hidden="true"><circle class="im-sun" cx="32" cy="26" r="12"/><path class="im-wave" d="M6 43c9-5.2 17-5.2 26 0s17 5.2 26 0"/><path class="im-wave im-wave-2" d="M6 53c9-5.2 17-5.2 26 0s17 5.2 26 0"/></svg>
@@ -87,7 +107,7 @@
         <span class="enter-fill" aria-hidden="true"></span>
         <span class="enter-label">Enter the residences</span>
         <span class="enter-pct" aria-hidden="true"></span>
-        <span class="enter-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12h13M13 6l6 6-6 6"/></svg></span>
+        <span class="enter-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 12h15M14 6l6 6-6 6"/></svg></span>
       </button>
       <a class="btn btn-accent nojs-enter" href="#location">View the residences</a>
     </div>
@@ -100,7 +120,7 @@
         <h1 id="hero-title">Every terrace faces the <em>evening sea.</em></h1>
         <p class="lede">Forty apartments in three low-rise buildings above the beach, with a pool, gardens and deep south-facing terraces. See the whole scheme, rendered in photoreal 3D, before a single wall goes up.</p>
         <div class="cta-row">
-          <a class="btn btn-accent" href="#register">Register interest</a>
+          <a class="btn btn-accent" href="#register">Register interest<svg class="btn-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15M14 6l6 6-6 6"/></svg></a>
           <a class="btn btn-ghost" href="#homes">Find your home</a>
         </div>
       </div>
@@ -160,7 +180,7 @@
     <section id="inside" class="sec sec-inside" data-cam="inside" aria-labelledby="inside-title">
       <div class="panel panel-left">
         <h2 id="inside-title">Step inside before it's built.</h2>
-        <p>Open-plan living, a kitchen with an island, a bedroom that wakes up to the sea, and a terrace deep enough for long dinners. Look around the show apartment in 360&deg;.</p>
+        <p>Open-plan living, a kitchen with an island, a bedroom that wakes up to the sea, and a terrace deep enough for long dinners. Walk through the show apartment, room by room.</p>
         <div class="only3d">
           <button class="btn btn-accent" type="button" id="step-inside">Step inside</button>
           <div class="rooms" id="rooms" role="group" aria-label="Rooms" hidden>
@@ -223,8 +243,8 @@
             </div>
           </div>
           <div class="field"><label for="f-unit">Apartment of interest <span class="opt">(optional)</span></label><input id="f-unit" name="unit" placeholder="e.g. A-2.2" /></div>
-          <label class="check"><input type="checkbox" name="consent" required /> <span>I agree to be contacted about Lumaral Residences.</span></label>
-          <button class="btn btn-accent btn-block" type="submit">Register interest</button>
+          <label class="check"><input type="checkbox" name="consent" required /><span>I agree to be contacted about Lumaral Residences.</span></label>
+          <button class="btn btn-accent btn-block" type="submit">Register interest<svg class="btn-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15M14 6l6 6-6 6"/></svg></button>
           <p class="form-note fine" role="status" aria-live="polite">This is a concept demo: the form doesn't send anything.</p>
         </form>
       </div>

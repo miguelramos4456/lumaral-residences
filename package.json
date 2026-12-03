@@ -11,7 +11,8 @@
     "renders": "node scripts/publish-renders.mjs"
   },
   "devDependencies": {
-    "@fontsource/marcellus": "^5.3.0",
+    "@fontsource-variable/archivo": "^5.3.0",
+    "@fontsource-variable/martian-mono": "^5.3.0",
     "@types/three": "^0.187.0",
     "playwright": "^1.65.1",
     "sharp": "^0.35.6",

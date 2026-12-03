@@ -6,30 +6,76 @@ travel times and specifications are illustrative.
 
 Live: https://miguelramos4456.github.io/lumaral-residences/
 
-The development, its gardens, the coast and the bay are modelled in Blender. The site shows that same
-world live in three.js, as a scene you move through:
+The development, its gardens, the coast and the bay are modelled in Blender. The site is that scene itself,
+running in the browser with its Cycles light baked in, and the scroll flies the camera through it:
 
-- **Scroll** flies the camera from chapter to chapter.
-- **In every chapter you can look around:** drag to turn, pinch or ctrl + wheel to come closer, or use
-  the arrow keys. The view eases back when the next chapter starts.
-- **The homes:** the 40 apartments are coloured volumes on the buildings, to hover and pick. Four
+- **Scroll** flies the camera. It goes from chapter to chapter (arrival, the setting, the homes, the show
+  apartment, five amenities, the penthouse terrace) and holds on each chapter while its text is read.
+  Scrolling back flies it backwards. The pointer turns the camera a little.
+- **The homes:** the 40 apartments are coloured outlines on the buildings, to hover and pick. Four
   viewpoints sit around the development, and a table lists the same homes for keyboard and screen-reader
   users.
-- **The show apartment:** the camera walks into the apartment, and you move from room to room.
-- **The gallery** shows Cycles renders of the same world (`public/renders/`).
+- **The show apartment:** step inside, and move from room to room.
+- **The gallery** shows Cycles stills of the same scene (`public/renders/`).
 
-## Photoreal at rest
-When the camera comes to rest on a chapter, a viewpoint or a room, the live picture cross-fades into the Cycles render
-of exactly that camera (`public/renders/<view>.webp`). The live canvas then draws only the interactive layer (the
-apartment volumes) over it, and any movement brings the live scene back. For pixel alignment the live camera uses
-the stills' own cameras (`src/data/stills.json`, from `blender/export_cams.py`). Those cameras cover the position,
-target, field of view and lens shift (the panel offset), and the 16:9 picture is cover-fitted as the still is. The
-camera never drifts or sways at rest. This applies to landscape desktop windows only; phones stay live.
-By default only the stills rendered after the last world build are used (`src/data/renders.json`, written by
-`scripts/publish-renders.mjs` from the file dates); views with an older still stay live until re-rendered.
-`?photo=0` forces the live scene everywhere, and `?photo=1` uses every still, even out-of-date ones.
+## The master scene in the browser (src/scene/)
+`blender/export_scene.py` exports `blender/out/master.blend`, the scene the Cycles stills are rendered from.
+Nothing is re-made for the web: the geometry, the materials' colours and textures and the light are the master
+scene's, and Cycles computes the light. three.js only draws what Cycles baked.
 
-## The live scene (src/live/)
+- **Buildings, site, walls and small parts:** glass and water come off (they are drawn live). The faces that no
+  camera of the tour can see are dropped, because the web model has many boxed-in and doubled faces. The rest is
+  unwrapped into one atlas per group and baked in three maps: the diffuse colour, the diffuse light (direct and
+  indirect, half size), and the rest of the light that leaves the surface (emission, plus gloss seen head-on).
+  Radiance = colour x light + rest.
+- **The PBR finishes are the original photos:** render, stone, paving, tiles, timber, concrete, asphalt, lawn,
+  mulch and gravel are 2K CC0 photos (`blender/textures/pbr`) box-projected at their real size, about 1 mm a
+  texel, which no atlas can hold. They ship as they are (`public/scene/textures/*.jpg`, byte for byte), and the
+  browser projects them exactly as Cycles' BOX projection does: object space, the Mapping node, the blend
+  between the three axes by the shading normal (checked against Cycles on 320 face directions), then the
+  material's saturation. Their colour bake is made with the photo swapped for white, so it holds only what the
+  material adds (tint, slow variation), and the browser multiplies the photo back in. Phones load 1K copies.
+- **Terrain and sea:** Cycles renders the ground straight down in three nested windows: the whole terrain, the
+  near hills and the site. Everything drawn in 3D is hidden from that camera but still casts its shadows and
+  bounce light. The sea blends that colour from above with its reflection, by Fresnel: the reflected ray is
+  marched through a height map of the terrain, so the hills and the headland show in the water, and where it
+  misses, the sky. The sun's glint is masked by a render of the sun's direct light alone (`sunvis`), so it
+  stops where the hills shade the water, and wherever a hill stands in the reflection.
+- **Plants, trees, loungers, parasols, cars and furniture:** each kind is cleaned and decimated for the web.
+  Foliage is thinned: the decimator cannot remove a leaf that is a piece of its own, so a share of the leaves is
+  kept, each enlarged about its own centre. Cycles bakes every instance's light into its vertices, where it
+  stands in the scene. The browser gets each kind's own light pattern (self-shadowing) per vertex, and 16 light
+  probes per instance (a building's shadow over half a tree, the terrain's bounce). The olive trees (770) also get
+  a finer mesh (16k triangles), drawn for the trees within about 40 m of the camera (25 m on phones); it takes its light pattern
+  from the coarse mesh's nearest vertices. A leaf is a single sheet: Cycles shades the side the camera sees,
+  so leaves are baked from both sides and the browser picks the side it is looking at (a crown against the
+  sun is dark, as in the renders). Palms and cypresses (about 25 each) keep 20k and 10k triangles, and
+  the furniture and other one-off props 20k. Their colour is the source model's own 2K base-colour image, byte
+  for byte (from `blender/models/`, since lookdev scales the cars', boats', loungers' and parasols' to 1K in
+  the master scene), wherever the material shows it unchanged; the tinted shrubs and pines are baked at 2K. Phones load 1K copies.
+- **Colour:** `agx-lut.png` is Blender's view transform (AgX with its look) sampled on a 65^3 grid by Blender's
+  own colour management. Every pixel is looked up in it, so light becomes colour exactly as in the renders.
+- **The sky** is a Cycles panorama, mapped by Cycles' own equirectangular convention (measured with markers:
+  Blender +Y at u 0.5, u grows to the right).
+- **The camera** follows `blender/master/tour.py`: one continuous path through the ten chapters. Each chapter is
+  a hold of 10 frames on that chapter's still camera (`src/data/stills.json`). Between holds the camera flies a
+  cubic Hermite path through via points.
+- **GSAP ScrollTrigger** scrubs a playhead over the whole page (`scrub: 0.85`, so a flick of the wheel glides).
+  A chapter's hold takes the reading part of its section. A flight takes scroll in proportion to its length
+  and straddles the boundary between two sections, so the next chapter's text appears while the camera arrives.
+  Chapter links land on the hold, not on the section's top.
+- **Overlays:** pins, landmark labels and the apartment outlines are projected with the live camera. They show
+  while the camera is at a chapter's view.
+- **Stills:** the viewpoints, the show apartment's rooms and the pins for other places open full Cycles stills
+  over the scene (`public/renders/`).
+- **Loading:** the buildings, ground, sea and sky come first and the scene appears. The plants stream in after.
+  Phones and small devices load the 2K textures and draw the finer olive mesh only within 25 m. Plants are drawn in 140 m patches
+  (48 m for the olives) so the camera culls what it does not see, and small plants stop being drawn past 320 m.
+- Visitors who ask for reduced motion, and `?stills=1`, get the chapter stills with cross-fades instead
+  (`src/stills/world.ts`). If WebGL 2 or the scene is missing, the page falls back to the same stills.
+  `?live=1` still loads the retired real-time re-creation (`src/live/`).
+
+## The retired live scene (src/live/, ?live=1)
 - **Geometry:** buildings, site, planting beds, road, walls and terrain are the Blender meshes.
 - **Materials** are rebuilt from the table in `blender/build_world.py` (`src/live/materials.ts`): the
   same colours, textures, tiling and bump. The terrain shader mirrors the Blender terrain material.
@@ -75,6 +121,15 @@ node scripts/publish-world.mjs                                          # meshop
 blender -b blender/out/lumaral.blend -P blender/export_cams.py          # the stills' cameras -> src/data/stills.json
 blender -b -P blender/render_views.py -- <view> --samples 64           # one Cycles still (3-14 min, integrated GPU)
 node scripts/publish-renders.mjs <view>                                 # -> public/renders/, marks it current
+blender -b -P blender/master/build.py                                   # the master scene -> blender/out/master.blend
+python blender/master/tour.py                                           # the flight's camera path -> blender/data/tour.json
+blender -b -P blender/render_tour.py -- --check                         # ray-cast clearance of the path (no render)
+blender -b blender/out/master.blend -P blender/export_scene.py          # bake + export the master scene -> blender/scene-web/
+blender -b blender/out/master.blend -P blender/export_scene.py -- plants   # one step (lut static terrain sunvis plants sky)
+blender -b blender/out/master.blend -P blender/export_scene.py -- textures # only the plants' colour images (minutes)
+node scripts/publish-scene.mjs                                          # meshopt, WebP, photos as they are, 2K tier -> public/scene/
+node scripts/publish-scene.mjs --plants                                 # only the plants, into the published scene
+node scripts/scene-test.mjs <dev url> <outDir> --raw                    # every chapter in Chrome: screenshots, draw calls, fps
 ```
 `scenery.py` follows aerial views of the Costa del Sol hills rather than a uniform scatter. Pine stands fill
 the gullies and north-facing slopes and thin out on the dry south faces. Wild olives grow lower down,

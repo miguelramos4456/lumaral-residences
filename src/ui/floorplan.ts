@@ -79,15 +79,18 @@ export function floorPlanSVG(type: TypeId, title: string): string {
   for (const [x, y, w, h, label, f] of p.rooms) {
     parts.push(`<rect x="${ox + x * S}" y="${oy + y * S}" width="${w * S}" height="${h * S}" fill="${FILL[f ?? 'day']}" stroke="var(--plan-line)" stroke-width="1.1"/>`);
     const small = w < 2.6;
+    const dims = w >= 3.2; // the measurement fits inside the room
     parts.push(`<text x="${ox + (x + w / 2) * S}" y="${oy + (y + h / 2) * S + 2}" class="pl${small ? ' sm' : ''}">${label}</text>`);
-    if (!small) parts.push(`<text x="${ox + (x + w / 2) * S}" y="${oy + (y + h / 2) * S + 10}" class="pl dim">${w.toFixed(1)} × ${h.toFixed(1)} m</text>`);
+    if (dims) parts.push(`<text x="${ox + (x + w / 2) * S}" y="${oy + (y + h / 2) * S + 10}" class="pl dim">${w.toFixed(1)}×${h.toFixed(1)} m</text>`);
   }
   // outer wall
   parts.push(`<rect x="${ox}" y="${oy}" width="${p.w * S}" height="${p.d * S}" fill="none" stroke="var(--plan-wall)" stroke-width="3"/>`);
   // glazing to terrace
   parts.push(`<line x1="${ox + 6}" y1="${ty}" x2="${ox + p.w * S - 6}" y2="${ty}" stroke="var(--plan-glass)" stroke-width="3"/>`);
   // sea arrow
-  parts.push(`<text x="${vbW / 2}" y="${vbH - 4}" class="pl dim">↓ Sea view</text>`);
+  const cx = vbW / 2;
+  parts.push(`<path d="M${cx - 15} ${vbH - 11}v6.4M${cx - 17.4} ${vbH - 7}l2.4 2.4 2.4-2.4" fill="none" stroke="var(--plan-glass)" stroke-width="0.7" stroke-linecap="round" stroke-linejoin="round"/>`);
+  parts.push(`<text x="${cx + 3}" y="${vbH - 5}" class="pl dim">Sea view</text>`);
   return `<svg viewBox="0 0 ${vbW} ${vbH}" role="img" aria-label="${title}" xmlns="http://www.w3.org/2000/svg">
 <defs><pattern id="hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="5" height="5" fill="var(--plan-terrace)"/><line x1="0" y1="0" x2="0" y2="5" stroke="var(--plan-hatch)" stroke-width="1"/></pattern></defs>
 ${parts.join('\n')}</svg>`;

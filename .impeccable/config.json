@@ -1,0 +1,128 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "design-system-font-size",
+        "value": "5px",
+        "createdAt": "2026-12-03T20:41:51.346Z",
+        "reason": "agent decision (Claude, Lumaral redesign 2026-12-03): floor-plan SVG text in viewBox user units (1 m = 10 units), scales with the drawing, not a CSS ramp step"
+      },
+      {
+        "rule": "design-system-font-size",
+        "value": "4.6px",
+        "createdAt": "2026-12-03T20:41:51.471Z",
+        "reason": "agent decision (Claude, Lumaral redesign 2026-12-03): floor-plan SVG small-room labels in viewBox user units"
+      },
+      {
+        "rule": "design-system-font-size",
+        "value": "4.2px",
+        "createdAt": "2026-12-03T20:41:51.625Z",
+        "reason": "agent decision (Claude, Lumaral redesign 2026-12-03): floor-plan SVG mono dimensions in viewBox user units, sized to clear a 3.4 m room"
+      },
+      {
+        "rule": "design-system-radius",
+        "value": "1px",
+        "createdAt": "2026-12-03T20:41:51.762Z",
+        "reason": "agent decision (Claude, Lumaral redesign 2026-12-03): inner corner of station thumbnails nested in a 2px-cornered strip"
+      },
+      {
+        "rule": "design-system-color",
+        "value": "#2b3238",
+        "createdAt": "2026-12-03T20:41:51.937Z",
+        "reason": "agent decision (Claude, Lumaral redesign 2026-12-03): hover shade of the ink button (ink lifted one step)"
+      },
+      {
+        "rule": "design-system-color",
+        "value": "rgba(0, 0, 0, 0.3)",
+        "createdAt": "2026-12-03T20:41:52.087Z",
+        "reason": "agent decision (Claude, Lumaral redesign 2026-12-03): drop shadow under white scene pins so they read over the bright render"
+      },
+      {
+        "rule": "design-system-font-size",
+        "value": "0.74rem",
+        "createdAt": "2026-12-03T20:41:52.232Z",
+        "reason": "agent decision (Claude, Lumaral redesign 2026-12-03): the single fine-print step (.fine disclaimers, intro note, pin subtitles), consolidated from 0.72/0.74/0.76"
+      },
+      {
+        "rule": "design-system-font-size",
+        "value": "2.1rem",
+        "createdAt": "2026-12-03T20:41:52.379Z",
+        "reason": "agent decision (Claude, Lumaral redesign 2026-12-03): intro wordmark minimum and the open apartment id title"
+      },
+      {
+        "rule": "design-system-font-size",
+        "value": "3.9rem",
+        "createdAt": "2026-12-03T20:41:52.537Z",
+        "reason": "agent decision (Claude, Lumaral redesign 2026-12-03): intro wordmark maximum (wide engraved brand word on the solar study)"
+      },
+      {
+        "rule": "design-system-font-size",
+        "value": "2rem",
+        "createdAt": "2026-12-03T20:41:52.688Z",
+        "reason": "agent decision (Claude, Lumaral redesign 2026-12-03): phone intro wordmark and gallery heading minimum"
+      },
+      {
+        "rule": "design-system-font-size",
+        "value": "3.2rem",
+        "createdAt": "2026-12-03T20:41:52.838Z",
+        "reason": "agent decision (Claude, Lumaral redesign 2026-12-03): gallery heading maximum on the white sheet"
+      },
+      {
+        "rule": "design-system-font-size",
+        "value": "1.6rem",
+        "createdAt": "2026-12-03T20:41:52.995Z",
+        "reason": "agent decision (Claude, Lumaral redesign 2026-12-03): picker heading minimum and phone info-card title (working plates take a smaller title)"
+      },
+      {
+        "rule": "design-system-font-size",
+        "value": "2.15rem",
+        "createdAt": "2026-12-03T20:41:53.137Z",
+        "reason": "agent decision (Claude, Lumaral redesign 2026-12-03): picker heading maximum on the homes plate"
+      },
+      {
+        "rule": "design-system-font-size",
+        "value": "1.1rem",
+        "createdAt": "2026-12-03T20:41:53.299Z",
+        "reason": "agent decision (Claude, Lumaral redesign 2026-12-03): hero lede maximum over the scene"
+      },
+      {
+        "rule": "design-system-font-size",
+        "value": "1.15rem",
+        "createdAt": "2026-12-03T20:41:53.473Z",
+        "reason": "agent decision (Claude, Lumaral redesign 2026-12-03): footer wordmark (wide engraved caps)"
+      },
+      {
+        "rule": "design-system-font-size",
+        "value": "0.78rem",
+        "createdAt": "2026-12-03T20:41:53.618Z",
+        "reason": "agent decision (Claude, Lumaral redesign 2026-12-03): phone header wordmark"
+      },
+      {
+        "rule": "design-system-font-size",
+        "value": "0.8rem",
+        "createdAt": "2026-12-03T20:41:53.771Z",
+        "reason": "agent decision (Claude, Lumaral redesign 2026-12-03): 40-row unit table density inside the 468px homes plate"
+      },
+      {
+        "rule": "design-system-font-size",
+        "value": "0.82rem",
+        "createdAt": "2026-12-03T20:41:53.919Z",
+        "reason": "agent decision (Claude, Lumaral redesign 2026-12-03): footer credit line on the ink footer"
+      },
+      {
+        "rule": "design-system-font-size",
+        "value": "0.9rem",
+        "createdAt": "2026-12-03T20:41:54.080Z",
+        "reason": "agent decision (Claude, Lumaral redesign 2026-12-03): info-card paragraph on the compact card"
+      },
+      {
+        "rule": "design-system-font-size",
+        "value": "0.92rem",
+        "createdAt": "2026-12-03T20:41:54.220Z",
+        "reason": "agent decision (Claude, Lumaral redesign 2026-12-03): phone plate paragraphs in bottom sheets"
+      }
+    ]
+  }
+}
