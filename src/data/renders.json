@@ -1,0 +1,23 @@
+{
+ "note": "Written by scripts/publish-renders.mjs: the stills rendered after the last world build (photo mode uses only these).",
+ "current": [
+  "beach",
+  "garage",
+  "gardens",
+  "gym",
+  "hero",
+  "inside",
+  "location",
+  "parking",
+  "pool",
+  "register",
+  "room-bedroom",
+  "room-kitchen",
+  "room-living",
+  "room-terrace",
+  "st-east",
+  "st-north",
+  "st-south",
+  "st-west"
+ ]
+}

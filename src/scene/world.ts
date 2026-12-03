@@ -1,1140 +1,987 @@
+/* The tour inside the master scene itself. blender/export_scene.py exports blender/out/master.blend (the scene the
+   Cycles stills are rendered from) with its Cycles light baked in: the buildings, site, walls and parts as their own
+   geometry over baked atlases (colour, light, and gloss + emission), the terrain and sea as Cycles renders from
+   straight above, every tree, plant, lounger, parasol and car as its own decimated mesh lit by Cycles at its own
+   place, and the sky as a Cycles panorama. Nothing is lit here: each pixel is what Cycles computed, put through
+   Blender's own view transform (AgX and its look, sampled by Blender into agx-lut.png). Only glass and water are
+   drawn live (they reflect the baked sky).
+   The camera flies the tour path (blender/master/tour.py) and the page's scroll is the playhead: GSAP ScrollTrigger
+   scrubs it, each chapter holds on its view while its text is read, the flights straddle the section boundaries.
+   The pointer turns the camera a little. Pins, labels and the 40 apartment outlines are projected with the live
+   camera; viewpoints, the show apartment's rooms and some pins open full Cycles stills over the scene. */
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { gsap } from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
-import Lenis from 'lenis';
 import type { AppHooks, WorldApi } from '../main';
-import { UNITS, SHOW_UNIT_ID, STATUS_LABEL, fmtPrice, PLINTH, FLOOR_H, BUILDINGS, UNIT_W, BUILDING_D, TERRACE_D } from '../data/units';
-import { createInteract, type Hotspot, type BuildingHit } from './interact';
-import { PRESETS, clonePreset, lerpPreset, waterUniforms, skyUniforms, buildTerrain, makeSea, makeSky, PLATEAU, heightAt } from './env';
-import { makeMaterials, nextFrame } from './kit';
-import { buildBackdrop } from './backdrop';
-import { buildRoad } from './road';
-import { makeOlive } from './foliage2';
-import { buildBuildings, STATUS_COLOR } from './buildings';
-import { buildSite } from './site';
-import { buildRegion } from './region';
-import { buildInterior, type RoomId } from './interior';
-import { loadProps, availableModels, type PropSpec } from './glb';
-import { TextureBank, triplanar, terrainTextures } from './textures';
-import { makeMaterial } from './materials';
+import { UNITS, STATUS_LABEL, fmtPrice } from '../data/units';
+import WORLD from '../../blender/data/world.json';
+import STILLS from '../data/stills.json';
+import TOUR_JSON from '../../blender/data/tour.json';
 
 gsap.registerPlugin(ScrollTrigger);
 
-type V3 = THREE.Vector3;
-const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
-const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
-/* Camera moves are interpolated in spherical coordinates around the look-at point, so the camera
-   arcs around the buildings like a drone instead of travelling in straight lines through them. */
-interface Sph { lr: number; th: number; ph: number }
-const toSph = (p: THREE.Vector3, t: THREE.Vector3): Sph => {
-  const dx = p.x - t.x, dy = p.y - t.y, dz = p.z - t.z;
-  const r = Math.max(Math.hypot(dx, dy, dz), 0.01);
-  return { lr: Math.log(r), th: Math.atan2(dx, dz), ph: Math.acos(Math.min(1, Math.max(-1, dy / r))) };
+type V = number[];
+type Cam = { p: V; t: V; fov: number; off: V };
+type Tour = { fov: number; count: number; chapters: { name: string; hold: [number, number] }[]; frames: number[][] };
+type Win = { name: string; file: string; file2k?: string; x0: number; x1: number; z0: number; z1: number };
+type Manifest = {
+  version?: string;
+  lut: { file: string; n: number; lo: number; hi: number };
+  static?: Record<string, { glb: string; albedo: string; albedo2k?: string; albedo_srgb?: boolean; light: string; light2k?: string; extra: string; extra2k?: string; glass?: string; detail?: string[] }>;
+  // the PBR finishes drawn from their photos: the photo, its projection (a Mapping node into a BOX image) and saturation
+  details?: Record<string, { set: string; sat: number; blend: number; scale: V; rot: V; loc: V }>;
+  detail_sets?: Record<string, { file: string; file1k?: string }>;
+  pool?: { glb: string };
+  terrain?: { glb: string; windows: Win[]; sea?: string; bounds?: [number, number, number, number]; sunvis?: { file: string; x0: number; x1: number; z0: number; z1: number } };
+  plants?: { name: string; glb: string; start: number; count: number; tris?: number; textured: boolean; albedo?: string; albedo1k?: string; albedo_srgb?: boolean; hi?: { glb: string; tris: number } }[];
+  instances?: { file: string; stride: number; count: number };
+  probes?: { file: string; per: number; width: number; height: number };
+  sky?: { file: string; file2k?: string; u0?: number; sun_uv: [number, number] };
+  sun?: { dir: V; strength?: number; angle?: number; color?: V };
+  film_exposure?: number;
 };
-const fromSph = (out: THREE.Vector3, t: THREE.Vector3, lr: number, th: number, ph: number) => {
-  const r = Math.exp(lr);
-  return out.set(t.x + r * Math.sin(ph) * Math.sin(th), t.y + r * Math.cos(ph), t.z + r * Math.sin(ph) * Math.cos(th));
-};
-const wrapTo = (a: number, ref: number) => ref + Math.atan2(Math.sin(a - ref), Math.cos(a - ref));
-interface Pose { p: V3; t: V3; fit?: number; off?: [number, number]; offM?: [number, number] }
+const TOUR = TOUR_JSON as unknown as Tour;
+const SV = (STILLS as unknown as { views: Record<string, Cam> }).views;
+const WUNITS = WORLD.units as unknown as { id: string; building: string; box: number[]; facade: V; normal: V }[];
+const WBLD = WORLD.buildings as unknown as { id: string; center: V; size: V; rotY: number }[];
+const ROOMS = WORLD.rooms as unknown as { id: string; label: string; hotspot: V }[];
+const PINS = WORLD.hotspots as unknown as { id: string; title: string; subtitle: string; kind: 'building' | 'amenity' | 'parking'; pos: V }[];
+const MARKS = WORLD.landmarks as unknown as { id: string; title: string; time: string; pos: V; home?: boolean }[];
+// status in line form, not hue (styles.css #stage .units): available frosted white, reserved a dashed outline, sold ink
+const STATUS_COLOR: Record<string, string> = { available: '#ffffff', reserved: '#ffffff', sold: '#111518', muted: '#ffffff' };
+const STATIONS = ['south', 'east', 'north', 'west'];
+const PIN_CHAPTERS = ['pool', 'gardens', 'gym', 'parking', 'garage', 'beach', 'homes'];
 
-/* Motion language: slow, weighty, cinematic. */
-const EASE_FLY = 'power3.inOut';
-const DUR_FLY = 2.8;
-const SCRUB = 2.2; // seconds the camera takes to catch up with the scroll position
+const sub = (a: V, b: V) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const dot = (a: V, b: V) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a: V, b: V) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm = (a: V) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
+
+/** a camera as Blender renders it: (u, v) are fractions of the 16:9 picture (v down), z the depth */
+const projector = (s: Cam) => {
+  const f = norm(sub(s.t, s.p)), r = norm(cross(f, [0, 1, 0])), up = cross(r, f);
+  const tv = Math.tan((s.fov * Math.PI) / 360), th = (tv * 16) / 9;
+  return (X: V) => {
+    const d = sub(X, s.p), z = dot(d, f);
+    return { u: (dot(d, r) / (z * th) + 1) / 2 + s.off[0], v: (1 - dot(d, up) / (z * tv)) / 2 + s.off[1], z };
+  };
+};
+const hull = (pts: [number, number][]) => {
+  const p = [...pts].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cr = (o: number[], a: number[], b: number[]) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo: [number, number][] = [], hi: [number, number][] = [];
+  for (const q of p) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+  for (const q of p.reverse()) { while (hi.length >= 2 && cr(hi[hi.length - 2], hi[hi.length - 1], q) <= 0) hi.pop(); hi.push(q); }
+  return lo.slice(0, -1).concat(hi.slice(0, -1));
+};
+/** does the segment from a to b pass through one of the buildings (oriented boxes), other than `skip`? */
+const occluded = (a: V, b: V, skip: string) => {
+  for (const bd of WBLD) {
+    if (bd.id === skip) continue;
+    const c = Math.cos(-bd.rotY), s = Math.sin(-bd.rotY);
+    const loc = (P: V) => { const d = sub(P, bd.center); return [d[0] * c + d[2] * s, d[1], -d[0] * s + d[2] * c]; };
+    const A = loc(a), B = loc(b), D = sub(B, A);
+    let t0 = 0, t1 = 1, hit = true;
+    for (let i = 0; i < 3 && hit; i++) {
+      const h = bd.size[i] / 2;
+      if (Math.abs(D[i]) < 1e-9) { if (A[i] < -h || A[i] > h) hit = false; continue; }
+      let ta = (-h - A[i]) / D[i], tb = (h - A[i]) / D[i]; if (ta > tb) [ta, tb] = [tb, ta];
+      t0 = Math.max(t0, ta); t1 = Math.min(t1, tb); if (t0 > t1) hit = false;
+    }
+    if (hit) return true;
+  }
+  return false;
+};
+
+/* ------------------------------------------------------------------------------------------ shaders -- */
+// Light maps hold y = (L / (1 + L)) ^ (1 / 2.2); colour maps are sRGB (the GPU decodes them; ALB_SRGB), older
+// exports c ^ (1 / 2.2). The LUT is Blender's view transform on a grid in log2 of linear light: 65 slices side by
+// side (blue), red across a slice, green down.
+const COMMON = /* glsl */ `
+uniform sampler2D uLut;
+uniform vec3 uLutP;
+uniform sampler2D uSky;
+uniform float uSkyU0;
+vec3 dec(vec3 y) { vec3 p = pow(clamp(y, 0.0, 1.0), vec3(2.2)); return p / max(vec3(1.0) - p, vec3(1e-3)); }
+vec3 lutSlice(vec2 rg, float b) {
+  float n = uLutP.x;
+  return texture2D(uLut, vec2((b * n + rg.x + 0.5) / (n * n), (rg.y + 0.5) / n)).rgb;
+}
+vec3 toDisplay(vec3 c) {
+  float n = uLutP.x;
+  vec3 t = clamp((log2(max(c, vec3(1e-9))) - uLutP.y) / (uLutP.z - uLutP.y), 0.0, 1.0) * (n - 1.0);
+  float b0 = floor(t.b);
+  vec3 d = mix(lutSlice(t.rg, b0), lutSlice(t.rg, min(b0 + 1.0, n - 1.0)), t.b - b0);
+  // dither below one 8-bit step (the sky's gradients)
+  float r = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+  return d + (r - 0.5) / 255.0;
+}
+vec3 skyL(vec3 dir) {
+  vec3 d = normalize(dir);
+  float u = fract(uSkyU0 + atan(d.x, -d.z) / 6.2831853);
+  float v = acos(clamp(d.y, -1.0, 1.0)) / 3.14159265;
+  return dec(textureLod(uSky, vec2(u, v), 0.0).rgb);
+}
+`;
+const VS_WORLD = /* glsl */ `
+varying vec3 vP; varying vec3 vN;
+void main() {
+  vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz; vN = normalize(mat3(modelMatrix) * normal);
+  gl_Position = projectionMatrix * viewMatrix * w;
+}`;
+const VS_STATIC = /* glsl */ `
+varying vec2 vUv; varying vec3 vP;
+void main() { vUv = uv; vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`;
+// DETAIL: a PBR finish. Its bake holds what the material does to the photo (tint, slow variation); the photo itself is
+// drawn here at its full size, projected as Cycles projects it (kernel/svm/image.h, svm_node_tex_image_box): object
+// coordinates (the textured objects' object space is Blender's world) through the Mapping node, three planar
+// projections weighted by the shading normal, which Cycles turns towards the viewer on back faces. Then Blender's
+// Hue/Saturation at its saturation only (hue and value kept).
+const FS_STATIC = /* glsl */ `${COMMON}
+uniform sampler2D uAlb; uniform sampler2D uLight; uniform sampler2D uExtra;
+varying vec2 vUv; varying vec3 vP;
+#ifdef DETAIL
+uniform sampler2D uPhoto; uniform float uSat; uniform float uBlend; uniform vec3 uMapS; uniform mat3 uMapR; uniform vec3 uMapL;
+// Blender's v runs up the image, the texture's rows run down it
+vec3 photo(vec2 uv) { return texture2D(uPhoto, vec2(uv.x, 1.0 - uv.y)).rgb; }
+vec3 boxPhoto(vec3 co, vec3 sN) {
+  vec3 N = abs(sN); N /= (N.x + N.y + N.z);
+  float b = uBlend, lim = 0.5 * (1.0 + b);
+  vec3 w = vec3(0.0);
+  if (N.x > lim * (N.x + N.y) && N.x > lim * (N.x + N.z)) w.x = 1.0;
+  else if (N.y > lim * (N.x + N.y) && N.y > lim * (N.y + N.z)) w.y = 1.0;
+  else if (N.z > lim * (N.x + N.z) && N.z > lim * (N.y + N.z)) w.z = 1.0;
+  else if (b > 0.0) {
+    if (N.z < (1.0 - lim) * (N.y + N.x)) { w.x = clamp((N.x / (N.x + N.y) - 0.5 * (1.0 - b)) / b, 0.0, 1.0); w.y = 1.0 - w.x; }
+    else if (N.x < (1.0 - lim) * (N.y + N.z)) { w.y = clamp((N.y / (N.y + N.z) - 0.5 * (1.0 - b)) / b, 0.0, 1.0); w.z = 1.0 - w.y; }
+    else if (N.y < (1.0 - lim) * (N.x + N.z)) { w.x = clamp((N.x / (N.x + N.z) - 0.5 * (1.0 - b)) / b, 0.0, 1.0); w.z = 1.0 - w.x; }
+    else w = ((2.0 - lim) * N + (lim - 1.0)) / (2.0 * lim - 1.0);
+  } else w.x = 1.0;
+  // every projection is sampled (outside any branch: the mip level needs the uv's screen derivatives)
+  vec3 cx = photo(vec2(sN.x < 0.0 ? 1.0 - co.y : co.y, co.z));
+  vec3 cy = photo(vec2(sN.y > 0.0 ? 1.0 - co.x : co.x, co.z));
+  vec3 cz = photo(vec2(sN.z > 0.0 ? 1.0 - co.y : co.y, co.x));
+  return w.x * cx + w.y * cy + w.z * cz;
+}
+#endif
+void main() {
+#ifdef ALB_SRGB
+  vec3 a = texture2D(uAlb, vUv).rgb;
+#else
+  vec3 a = pow(texture2D(uAlb, vUv).rgb, vec3(2.2));
+#endif
+#ifdef DETAIL
+  vec3 Ng = normalize(cross(dFdx(vP), dFdy(vP)));
+  if (dot(Ng, cameraPosition - vP) < 0.0) Ng = -Ng;
+  vec3 co = uMapR * (vec3(vP.x, -vP.z, vP.y) * uMapS) + uMapL;      // three.js -> Blender (z up)
+  vec3 d = boxPhoto(co, vec3(Ng.x, -Ng.z, Ng.y));
+  float v = max(d.r, max(d.g, d.b)), s = v > 0.0 ? (v - min(d.r, min(d.g, d.b))) / v : 0.0;
+  a *= s > 0.0 ? mix(vec3(v), d, min(s * uSat, 1.0) / s) : d;
+#endif
+  vec3 r = a * dec(texture2D(uLight, vUv).rgb) + dec(texture2D(uExtra, vUv).rgb);
+  gl_FragColor = vec4(toDisplay(r), 1.0);
+}`;
+// the aerial renders: the finest window that covers the point, blended at the windows' edges
+const GROUND = /* glsl */ `
+uniform sampler2D uW0; uniform sampler2D uW1; uniform sampler2D uW2;
+uniform vec4 uR0; uniform vec4 uR1; uniform vec4 uR2;
+float edgeW(vec2 uv) { vec2 e = min(uv, 1.0 - uv); return smoothstep(0.0, 0.025, min(e.x, e.y)); }
+vec3 ground(vec2 xz) {
+  vec2 u0 = (xz - uR0.xy) * uR0.zw, u1 = (xz - uR1.xy) * uR1.zw, u2 = (xz - uR2.xy) * uR2.zw;
+  vec3 c = dec(texture2D(uW0, u0).rgb);
+  c = mix(c, dec(texture2D(uW1, u1).rgb), edgeW(u1));
+  c = mix(c, dec(texture2D(uW2, u2).rgb), edgeW(u2));
+  return c;
+}`;
+const FS_TERRAIN = /* glsl */ `${COMMON}${GROUND}
+varying vec3 vP; varying vec3 vN;
+void main() { gl_FragColor = vec4(toDisplay(ground(vP.xz)), 1.0); }`;
+// the sea: its colour seen from above (the aerial render), giving way to the sky's reflection towards the horizon
+// plus the sun's glint: the master sea is glossy water (roughness 0.05, IOR 1.333) on wave and noise bumps; one GGX
+// lobe stands for both, its width the waves' slopes
+const FS_SEA = /* glsl */ `${COMMON}${GROUND}
+uniform vec3 uSunDir; uniform vec3 uSunE; uniform sampler2D uVis; uniform vec4 uRV;
+uniform sampler2D uH; uniform vec4 uHR; uniform float uHOn;
+varying vec3 vP; varying vec3 vN;
+// the terrain's height (rendered from above at load); below the sea where there is none
+float hAt(vec2 xz) {
+  vec2 u = vec2((xz.x - uHR.x) * uHR.z, (uHR.y - xz.y) * uHR.w);
+  if (u.x < 0.0 || u.y < 0.0 || u.x > 1.0 || u.y > 1.0) return -1.0;
+  return textureLod(uH, u, 0.0).r;
+}
+// what the water reflects: the hills where the reflected ray meets them (their colour from the aerial render), else
+// the sky. The ray is marched over the heightfield in growing steps, then the hit is refined by bisection
+float gHit = 0.0;
+vec3 reflL(vec3 P, vec3 r) {
+  if (uHOn > 0.5) {
+    float t = 2.0, t0 = 0.0;
+    for (int i = 0; i < MARCH; i++) {
+      vec3 q = P + r * t;
+      if (q.y > 360.0) break;
+      if (hAt(q.xz) > q.y) {
+        float a = t0, b = t;
+        for (int j = 0; j < 5; j++) { float m = 0.5 * (a + b); vec3 qm = P + r * m; if (hAt(qm.xz) > qm.y) b = m; else a = m; }
+        gHit = 1.0;
+        return ground((P + r * b).xz);
+      }
+      t0 = t; t *= MARCH_GROW;
+    }
+  }
+  return skyL(r);
+}
+void main() {
+  vec3 V = normalize(vP - cameraPosition);
+  float F = 0.02 + 0.98 * pow(1.0 - clamp(-V.y, 0.0, 1.0), 5.0);
+  vec3 c = mix(ground(vP.xz), reflL(vP, reflect(V, vec3(0.0, 1.0, 0.0))), F);
+  vec3 Vo = -V, L = uSunDir, H = normalize(L + Vo);
+  float a2 = 0.0049, nh = max(H.y, 0.0), nv = max(Vo.y, 1e-3), nl = max(L.y, 0.0), vh = max(dot(Vo, H), 0.0);
+  float D = a2 / (3.14159265 * pow(nh * nh * (a2 - 1.0) + 1.0, 2.0));
+  float G = (2.0 * nv / (nv + sqrt(a2 + (1.0 - a2) * nv * nv))) * (2.0 * nl / (nl + sqrt(a2 + (1.0 - a2) * nl * nl)));
+  float Fs = 0.02 + 0.98 * pow(1.0 - vh, 5.0);
+  vec2 vu = (vP.xz - uRV.xy) * uRV.zw;      // the sun's visibility on the sea (the hills' shadows); 1 off the map
+  float vis = (vu.x < 0.0 || vu.y < 0.0 || vu.x > 1.0 || vu.y > 1.0) ? 1.0 : texture2D(uVis, vu).r;
+  c += uSunE * D * G * Fs / (4.0 * nv) * vis * (1.0 - gHit);   // no glint where a hill stands in the reflection
+  gl_FragColor = vec4(toDisplay(c), 1.0);
+}`;
+const FS_GLASS = /* glsl */ `${COMMON}
+uniform float uF0; uniform vec3 uTint; uniform float uBase;
+varying vec3 vP; varying vec3 vN;
+void main() {
+  vec3 V = normalize(vP - cameraPosition); vec3 N = normalize(vN);
+  if (dot(N, V) > 0.0) N = -N;
+  float F = uF0 + (1.0 - uF0) * pow(1.0 - clamp(-dot(V, N), 0.0, 1.0), 5.0);
+  vec3 c = skyL(reflect(V, N)) * F + uTint * (1.0 - F);
+  gl_FragColor = vec4(toDisplay(c), clamp(F + uBase, 0.0, 0.96));
+}`;
+const FS_SKY = /* glsl */ `${COMMON}
+varying vec3 vP; varying vec3 vN;
+void main() { gl_FragColor = vec4(toDisplay(skyL(vP - cameraPosition)), 1.0); }`;
+const VS_PLANT = /* glsl */ `
+attribute vec3 _pattern; attribute float _probe; attribute float aIid; attribute vec3 aTint;
+#ifdef PROCEDURAL
+attribute vec3 _albedo;
+#endif
+#ifdef TWO_SIDED
+attribute vec3 _pattern2; varying vec3 vLight2; varying float vFlip;
+#endif
+uniform sampler2D uProbes; uniform float uPer; uniform float uPW;
+varying vec3 vLight; varying vec3 vTint; varying vec2 vUv; varying vec3 vAlb;
+vec3 decL(vec3 y) { vec3 p = pow(clamp(y, 0.0, 1.0), vec3(2.2)); return p / max(vec3(1.0) - p, vec3(1e-3)); }
+void main() {
+  int idx = int(aIid * uPer + _probe + 0.5), w = int(uPW);
+  vec3 probe = decL(texelFetch(uProbes, ivec2(idx - (idx / w) * w, idx / w), 0).rgb);
+  vLight = _pattern * probe;
+#ifdef TWO_SIDED
+  vLight2 = _pattern2 * probe;
+  vFlip = determinant(mat3(instanceMatrix)) < 0.0 ? 1.0 : 0.0;   // a mirrored copy turns its leaves over
+#endif
+  vTint = aTint;
+#ifdef PROCEDURAL
+  vAlb = _albedo; vUv = vec2(0.0);
+#else
+  vAlb = vec3(1.0); vUv = uv;
+#endif
+  gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+}`;
+const FS_PLANT = /* glsl */ `${COMMON}
+uniform sampler2D uAlb;
+varying vec3 vLight; varying vec3 vTint; varying vec2 vUv; varying vec3 vAlb;
+#ifdef TWO_SIDED
+varying vec3 vLight2; varying float vFlip;
+#endif
+void main() {
+#ifdef PROCEDURAL
+  vec3 a = vAlb;
+#elif defined(ALB_SRGB)
+  vec3 a = texture2D(uAlb, vUv).rgb;
+#else
+  vec3 a = pow(texture2D(uAlb, vUv).rgb, vec3(2.2));
+#endif
+#ifdef TWO_SIDED
+  // a leaf seen from behind shows the light on that side, as Cycles shades it
+  vec3 L = gl_FrontFacing == (vFlip < 0.5) ? vLight : vLight2;
+#else
+  vec3 L = vLight;
+#endif
+  gl_FragColor = vec4(toDisplay(a * vTint * L), 1.0);
+}`;
 
 export async function startWorld(hooks: AppHooks): Promise<WorldApi> {
-  const params = new URLSearchParams(location.search);
-  const shot = params.get('shot');
+  const BASE = import.meta.env.BASE_URL;
+  // dev only: ?scene=<folder under the site root> views another published export (a test, side by side)
+  const alt = import.meta.env.DEV ? new URLSearchParams(location.search).get('scene') : null;
+  const ROOT = alt ? `${BASE}${alt}/` : `${BASE}scene/`;
+  const fallback = async () => (await import('../stills/world')).startWorld(hooks);
+  const M = (await fetch(`${ROOT}manifest.json`, { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : null)).catch(() => null)) as Manifest | null;
+  const probe = document.createElement('canvas').getContext('webgl2');
+  probe?.getExtension('WEBGL_lose_context')?.loseContext();
+  if (!M || !M.static || !probe) return fallback();
+  const V_ = M.version ? `?v=${M.version}` : '';
+  const url = (f: string) => `${ROOT}${f}${V_}`;
+
   const stage = document.getElementById('stage')!;
-  const labelsEl = document.getElementById('labels')!;
-  const finePointer = matchMedia('(pointer: fine)').matches;
-
-  /* ------------------------------ Device tier ------------------------------ */
-  const nav = navigator as Navigator & { deviceMemory?: number };
-  const cores = nav.hardwareConcurrency || 4;
-  const mem = nav.deviceMemory || 4;
-  const small = Math.min(screen.width, screen.height) < 600;
-  let tier: 'low' | 'mid' | 'high' = cores <= 4 || mem <= 3 ? 'low' : small || cores <= 6 ? 'mid' : 'high';
-  if (params.get('tier')) tier = params.get('tier') as typeof tier;
-  if (shot) tier = 'high';
-  const lowEnd = tier === 'low';
-  const dprCap = shot ? 1 : tier === 'high' ? 1.75 : tier === 'mid' ? 1.5 : 1.25;
-  let dpr = Math.min(devicePixelRatio || 1, dprCap);
-
-  /* ------------------------------ Renderer ------------------------------ */
-  const renderer = new THREE.WebGLRenderer({ antialias: tier !== 'low', powerPreference: 'high-performance', preserveDrawingBuffer: !!shot });
-  renderer.setPixelRatio(dpr);
-  renderer.setSize(innerWidth, innerHeight, false);
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.shadowMap.enabled = !lowEnd;
-  renderer.shadowMap.type = THREE.PCFShadowMap;
-  renderer.shadowMap.autoUpdate = false; // shadows are re-baked only when the light moves
-  const canvas = renderer.domElement;
-  canvas.setAttribute('aria-hidden', 'true');
-  stage.insertBefore(canvas, labelsEl);
-
-  const scene = new THREE.Scene();
-  // a bounded world: the bay, the hillside and the mountains; fog carries it to the horizon
-  const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.5, 6000);
-  scene.fog = new THREE.FogExp2(0xe7b392, 0.00038);
-
-  const progress = (p: number) => hooks.onProgress(p);
-  progress(0.08);
-
-  /* ------------------------------ Lights, physical sky, sea ------------------------------ */
-  const hemi = new THREE.HemisphereLight(0xffffff, 0x888888, 1);
-  const sun = new THREE.DirectionalLight(0xffffff, 2);
-  sun.castShadow = !lowEnd;
-  const sm = tier === 'high' ? 4096 : 2048;
-  sun.shadow.mapSize.set(sm, sm);
-  const sc = sun.shadow.camera;
-  sc.left = -120; sc.right = 120; sc.top = 120; sc.bottom = -120; sc.near = 10; sc.far = 1100;
-  sun.shadow.bias = -0.0003;
-  sun.shadow.normalBias = 0.05;
-  sun.shadow.radius = 3;
-  sun.target.position.set(0, PLATEAU, 0);
-  scene.add(hemi, sun, sun.target);
-
-  const sky = makeSky();
-  scene.add(sky);
-  const envScene = new THREE.Scene();
-  const envSky = new THREE.Mesh(new THREE.SphereGeometry(10, 32, 16), sky.material);
-  envScene.add(envSky);
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  let envRT: THREE.WebGLRenderTarget | null = null;
-  const bakeEnv = () => {
-    const next = pmrem.fromScene(envScene, 0, 0.1, 200);
-    scene.environment = next.texture;
-    envRT?.dispose();
-    envRT = next;
-  };
-
-  const texLoader = new THREE.TextureLoader();
-  const seaNormal = texLoader.load(import.meta.env.BASE_URL + 'textures/water_nor_512.webp');
-  // the sea runs out to the horizon; fog and the backdrop haze band dissolve it into the sky
-  const water = new THREE.Mesh(new THREE.PlaneGeometry(24000, 24000).rotateX(-Math.PI / 2), makeSea(seaNormal));
-  water.name = 'sea';
-  scene.add(water);
-  await nextFrame();
-
-  /* ------------------------------ Lighting state ------------------------------ */
-  // The sunset sun sinks a little as the visitor scrolls through the story.
-  const sunsetBase = PRESETS.sunset.sunDir.clone();
-  const sunsetAz = Math.atan2(sunsetBase.z, sunsetBase.x);
-  const sunsetAt = (prog: number) => {
-    const el = THREE.MathUtils.degToRad(THREE.MathUtils.lerp(17, 7, prog));
-    return v(Math.cos(el) * Math.cos(sunsetAz), Math.sin(el), Math.cos(el) * Math.sin(sunsetAz));
-  };
-  // calibration of the physical sky against the scene lights (overridable via ?env=,exp=,sun=,hemi= for tuning)
-  const ENV = { env: +(params.get('env') ?? 1), exposure: +(params.get('exp') ?? 1), sun: +(params.get('sun') ?? 1), hemi: +(params.get('hemi') ?? 1) };
-  const cur = clonePreset(PRESETS.sunset);
-  const light = { t: 1, scrub: 0 };
-  let mode: 'day' | 'sunset' = (params.get('mode') as 'day' | 'sunset') || 'sunset';
-  light.t = mode === 'sunset' ? 1 : 0;
-  let interiorEvening: (t: number) => void = () => {};
-  const lampGlowFns: (() => void)[] = [];
-  let backdropLight: (t: number, haze: THREE.Color, sunDir: THREE.Vector3) => void = () => {};
-  let roadUpdate: (dt: number) => void = () => {};
-  const lmMix = { value: 1 };
-  const lmScale = { value: +(params.get('lms') || 1.7) };
-  const evening = { value: 0 };
-  const glassGlow = { value: 0 };
-  let lastShadow = 0;
-  const applyLight = (force = false) => {
-    PRESETS.sunset.sunDir.copy(sunsetAt(light.scrub));
-    lerpPreset(cur, PRESETS.day, PRESETS.sunset, light.t);
-    sun.position.copy(cur.sunDir).multiplyScalar(600).add(sun.target.position);
-    sun.color.copy(cur.sun);
-    sun.intensity = cur.sunI * ENV.sun;
-    hemi.color.copy(cur.hemiSky);
-    hemi.groundColor.copy(cur.hemiGround);
-    hemi.intensity = cur.hemiI * ENV.hemi;
-    skyUniforms.uTop.value.copy(cur.skyTop);
-    skyUniforms.uHorizon.value.copy(cur.skyHorizon);
-    skyUniforms.uSunDir.value.copy(cur.sunDir);
-    skyUniforms.uSun.value.copy(cur.sun);
-    skyUniforms.uGlow.value = cur.glow;
-    skyUniforms.uCloud.value = 0.35 + 0.3 * light.t;
-    skyUniforms.uDisc.value = 1;
-    backdropLight(light.t, cur.fog, cur.sunDir);
-    waterUniforms.uDeep.value.copy(cur.deep);
-    waterUniforms.uShallow.value.copy(cur.shallow);
-    waterUniforms.uSky.value.copy(cur.skyHorizon).lerp(cur.skyTop, 0.45);
-    waterUniforms.uSunDir.value.copy(cur.sunDir);
-    waterUniforms.uSun.value.copy(cur.sun);
-    (scene.fog as THREE.FogExp2).color.copy(cur.fog);
-    renderer.toneMappingExposure = cur.exposure * ENV.exposure;
-    scene.environmentIntensity = ENV.env * (1 + 0.3 * light.t);
-    glassGlow.value = Math.pow(light.t, 2) * (0.6 + light.scrub * 0.9);
-    interiorEvening(light.t);
-    evening.value = Math.pow(light.t, 1.5) * 0.9;
-    lmMix.value = light.t;
-    lampGlowFns.forEach((f) => f());
-    const now = performance.now();
-    if (force || now - lastShadow > 120) { renderer.shadowMap.needsUpdate = true; lastShadow = now; }
-  };
-  applyLight(true);
-  bakeEnv();
-  progress(0.2);
-
-  /* ------------------------------ Materials with real textures ------------------------------ */
-  const bank = new TextureBank(tier === 'high', Math.min(8, renderer.capabilities.getMaxAnisotropy()));
-  const mats = makeMaterials();
-  triplanar(mats.render, bank.get('stucco'), { scale: 1 / 2.4, mode: 'color', strength: 0.9, normal: 0.55 });
-  triplanar(mats.stone, bank.get('paving'), { scale: 1 / 1.6, mode: 'color', strength: 0.8, normal: 0.7 });
-  triplanar(mats.path, bank.get('paving'), { scale: 1 / 2.2, mode: 'color', strength: 0.85, normal: 0.7 });
-  triplanar(mats.deck, bank.get('deck'), { scale: 1 / 2.0, mode: 'detail', strength: 0.9, normal: 0.8 });
-  triplanar(mats.terra, bank.get('clay'), { scale: 1 / 2.0, mode: 'detail', strength: 0.8, normal: 0.6 });
-  triplanar(mats.wood, bank.get('oak'), { scale: 1 / 1.4, mode: 'detail', strength: 0.9 });
-  triplanar(mats.lawn, bank.get('grass'), { scale: 1 / 2.2, mode: 'detail', strength: 0.95, normal: 0.9 });
-  triplanar(mats.asphalt, bank.get('asphalt'), { scale: 1 / 9, mode: 'detail', strength: 0.8 });
-  triplanar(mats.roof, bank.get('paving'), { scale: 1 / 3, mode: 'detail', strength: 0.6 });
-  triplanar(mats.canvas, bank.get('linen'), { scale: 1 / 0.9, mode: 'detail', strength: 0.7, normal: 0.6 });
-  triplanar(mats.white, bank.get('stucco'), { scale: 1 / 1.2, mode: 'detail', strength: 0.35 });
-  // residential glazing: clear, slightly blue-neutral, reflective at grazing angles (not polished metal)
-  mats.glass.roughness = 0.07;
-  mats.glass.metalness = 0.12;
-  mats.glass.color.set('#43606b');
-  mats.glass.envMapIntensity = 1.5;
-
-  /* ------------------------------ Geometry ------------------------------ */
-  const terrain = buildTerrain(lowEnd);
-  // distant scenery: layered mountain ridges, far coastline, dusk lights, horizon haze (backdrop.ts)
-  const backdrop = buildBackdrop(lowEnd);
-  scene.add(backdrop.group);
-  backdropLight = (t, haze, sunDir) => backdrop.setLighting(t, haze, sunDir);
-  backdropLight(light.t, cur.fog, cur.sunDir);
-  terrainTextures(terrain.material as THREE.MeshStandardMaterial, bank.get('hills'), bank.get('sand'), bank.get('rock'), bank.get('ground'));
-  scene.add(terrain);
-  await nextFrame();
-  const B = buildBuildings(mats);
-  scene.add(B.group);
-  // unit glazing: reflective glass that glows warm from inside as the evening comes on
-  const unitGlass = mats.glass.clone();
-  // semi-transparent glazing: the furnished rooms behind it (modelled in Blender) read through, with reflections on top
-  unitGlass.transparent = true;
-  unitGlass.opacity = 0.42;
-  unitGlass.depthWrite = false;
-  unitGlass.customProgramCacheKey = () => 'unit-glass';
-  unitGlass.onBeforeCompile = (s) => {
-    s.uniforms.uGlow = glassGlow;
-    s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uGlow;')
-      .replace('#include <color_fragment>', '')
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n#ifdef USE_INSTANCING_COLOR\ntotalEmissiveRadiance += vColor * uGlow;\n#endif');
-  };
-  B.glazing.material = unitGlass;
-  const warm = new THREE.Color('#ffb36a');
-  UNITS.forEach((_u, i) => {
-    const r = Math.abs(Math.sin(i * 91.7 + 3.1));
-    B.glazing.setColorAt(i, r > 0.55 ? warm.clone().multiplyScalar(0.5 + r * 0.9) : new THREE.Color(0, 0, 0));
-  });
-  B.glazing.instanceColor!.needsUpdate = true;
-  // unit overlay rises floor by floor as the visitor scrolls into the picker
-  const reveal = { value: 0 };
-  const overlayMat = B.overlay.material as THREE.MeshBasicMaterial;
-  overlayMat.onBeforeCompile = (s) => {
-    s.uniforms.uRevealY = reveal;
-    s.vertexShader = s.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying float vOvY;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvOvY = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).y;');
-    s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying float vOvY;\nuniform float uRevealY;')
-      .replace('#include <alphatest_fragment>', '#include <alphatest_fragment>\nif (vOvY > uRevealY) discard;');
-  };
-  progress(0.4);
-  await nextFrame();
-  const site = buildSite(mats, lowEnd);
-  scene.add(site.group);
-  const parked = site.group.getObjectByName('cars') as THREE.InstancedMesh | undefined;
-  const road = buildRoad(mats.asphalt, parked?.geometry ?? null, (parked?.material as THREE.Material) ?? null, lowEnd);
-  scene.add(road.group);
-  roadUpdate = road.update;
-  lampGlowFns.push(() => road.setEvening(evening.value / 0.9));
-  // gentle wind in every plant species (tips move more than trunks; gusts vary across the site)
-  const windify = (mat: THREE.Material, key: string) => {
-    const prev = mat.onBeforeCompile;
-    mat.customProgramCacheKey = () => 'veg-wind-' + key;
-    mat.onBeforeCompile = (s, r) => {
-      prev.call(mat, s, r);
-      s.uniforms.uTime = waterUniforms.uTime;
-      s.vertexShader = s.vertexShader
-        .replace('#include <common>', '#include <common>\nuniform float uTime;')
-        .replace(
-          '#include <begin_vertex>',
-          `#include <begin_vertex>
-          #ifdef USE_INSTANCING
-            vec3 ip = instanceMatrix[3].xyz;
-          #else
-            vec3 ip = vec3(0.0);
-          #endif
-          float hh = max(position.y, 0.0);
-          float bend = hh * hh * 0.0028;
-          float gust = 0.6 + 0.4 * sin(uTime * 0.35 + ip.x * 0.01);
-          transformed.x += (sin(uTime * 1.25 + ip.x * 0.31 + ip.z * 0.17) * bend + sin(uTime * 3.4 + ip.z) * bend * 0.22) * gust;
-          transformed.z += cos(uTime * 1.05 + ip.z * 0.27) * bend * 0.55 * gust;`,
-        );
-    };
-    mat.needsUpdate = true;
-  };
-  const palmsObj = site.group.getObjectByName('palms') as THREE.InstancedMesh;
-  site.group.traverse((o) => {
-    if (/^(palms|olives|cypress|shrubs-)/.test(o.name)) windify((o as THREE.Mesh).material as THREE.Material, o.name);
-  });
-  progress(0.55);
-  await nextFrame();
-  const region = buildRegion(mats, lowEnd);
-  scene.add(region.group);
-  const rocksObj = region.group.getObjectByName('rocks') as THREE.Mesh | undefined;
-  const terraceWalls = region.group.getObjectByName('terrace-walls') as THREE.Mesh | undefined;
-  if (terraceWalls) triplanar(terraceWalls.material as THREE.MeshStandardMaterial, bank.get('rock'), { scale: 1 / 2.5, mode: 'detail', strength: 0.9, normal: tier === 'low' ? 0 : 0.8 });
-  // olive rows on the hillside terraces (leaf-card olives)
-  if (region.grovePts.length) {
-    const olivePlant = makeOlive();
-    const grove = new THREE.InstancedMesh(olivePlant.geometry, olivePlant.material, region.grovePts.length);
-    grove.customDepthMaterial = olivePlant.material.userData.customDepthMaterial as THREE.Material;
-    const gm = new THREE.Matrix4(), gq = new THREE.Quaternion();
-    region.grovePts.forEach((p, i) => {
-      const sc = 0.8 + ((i * 37) % 10) / 25;
-      gm.compose(new THREE.Vector3(p.x, heightAt(p.x, p.z) - 0.1, p.z), gq.setFromAxisAngle(v(0, 1, 0), i * 2.1), v(sc, sc, sc));
-      grove.setMatrixAt(i, gm);
-    });
-    grove.name = 'grove-olives';
-    grove.castShadow = !lowEnd;
-    windify(olivePlant.material, 'grove');
-    region.group.add(grove);
-  }
-  if (rocksObj) triplanar(rocksObj.material as THREE.MeshStandardMaterial, bank.get('rock'), { scale: 1 / 7, mode: 'detail', strength: 0.85, normal: tier === 'low' ? 0 : 0.9 });
-  progress(0.65);
-  await nextFrame();
-
-  const showSlot = B.slots.find((s) => s.unit.id === SHOW_UNIT_ID)!;
-  const interior = buildInterior();
-  interior.group.applyMatrix4(showSlot.floor);
-  interior.group.position.y += 0.02;
-  interior.group.updateMatrixWorld(true);
-  scene.add(interior.group);
-  const im = interior.materials;
-  triplanar(im.wall, bank.get('stucco'), { scale: 1 / 1.6, mode: 'detail', strength: 0.35, normal: 0.25 });
-  triplanar(im.oak, bank.get('floor'), { scale: 1 / 1.5, mode: 'color', strength: 0.85, normal: 0.5 });
-  triplanar(im.travertine, bank.get('marble'), { scale: 1 / 1.1, mode: 'color', strength: 0.75 });
-  triplanar(im.linen, bank.get('linen'), { scale: 1 / 0.45, mode: 'detail', strength: 0.75, normal: 0.7 });
-  triplanar(im.terracotta, bank.get('clay'), { scale: 1 / 0.8, mode: 'detail', strength: 0.7, normal: 0.5 });
-  triplanar(im.charcoal, bank.get('linen'), { scale: 1 / 0.45, mode: 'detail', strength: 0.6, normal: 0.6 });
-  // the interior is shadowed by the building: let the sky bounce light it like a real room
-  Object.values(im).forEach((m) => { m.envMapIntensity = 1.7; });
-  interiorEvening = (t) => interior.setEvening(t);
-  interior.setEvening(light.t);
-  progress(0.75);
-
-  /* ------------------------------ Detailed buildings + site from Blender (AO baked) ------------------------------ */
-  // Modelled and baked by blender/build_scene.py. Each object carries its own ambient-occlusion map;
-  // materials are rebuilt here from the shared textured library so day/sunset lighting stays real-time.
-  await loadDevelopment();
-  async function loadDevelopment() {
-    try {
-      const [{ GLTFLoader }, { MeshoptDecoder }] = await Promise.all([
-        import('three/examples/jsm/loaders/GLTFLoader.js'),
-        import('three/examples/jsm/libs/meshopt_decoder.module.js'),
-      ]);
-      const loader = new GLTFLoader();
-      loader.setMeshoptDecoder(MeshoptDecoder);
-      const base = import.meta.env.BASE_URL + 'scene/';
-      const lmResPre = tier === 'low' ? '512' : '1k';
-      // the GLB and every lightmap are awaited before the scene is revealed (no pop-in)
-      const [gltf, ...lmTextures] = await Promise.all([
-        loader.loadAsync(base + 'development.glb'),
-        ...['bld_A', 'bld_B', 'bld_C', 'site'].flatMap((o) => (['sunset', 'day'] as const).map((k) => texLoader.loadAsync(`${base}lm_${o}_${k}_${lmResPre}.webp`))),
-      ]);
-      const preloaded = new Map<string, THREE.Texture>();
-      ['bld_A', 'bld_B', 'bld_C', 'site'].forEach((o, i) => (['sunset', 'day'] as const).forEach((k, j) => preloaded.set(o + k, lmTextures[i * 2 + j] as THREE.Texture)));
-      // Cycles-baked sky light + bounce (blender/build_scene.py), one pair per object (sunset / midday).
-      // Encoded as rgb = sqrt(irradiance / 2). It replaces the flat ambient term on these surfaces;
-      // the sun itself stays real-time so shadows still move with the lighting toggle.
-      const lmRes = tier === 'low' ? '512' : '1k';
-      const lmCache = new Map<string, THREE.Texture>();
-      const lm = (obj: string, sky: 'sunset' | 'day') => {
-        const k = obj + sky;
-        let t = lmCache.get(k);
-        if (!t) {
-          t = preloaded.get(k) ?? texLoader.load(`${base}lm_${obj}_${sky}_${lmRes}.webp`);
-          t.flipY = false; // glTF UV convention
-          t.channel = 0;
-          t.colorSpace = THREE.NoColorSpace;
-          lmCache.set(k, t);
-        }
-        return t;
-      };
-      const bakeLight = (m: THREE.MeshStandardMaterial, obj: string) => {
-        const day = lm(obj, 'day');
-        m.aoMap = lm(obj, 'sunset'); // also switches on the UV channel varying (vAoMapUv)
-        m.aoMapIntensity = 1;
-        const prev = m.onBeforeCompile;
-        const prevKey = m.customProgramCacheKey.bind(m);
-        m.customProgramCacheKey = () => prevKey() + '-lm';
-        m.onBeforeCompile = (sh, r) => {
-          prev.call(m, sh, r);
-          sh.uniforms.uLmDay = { value: day };
-          sh.uniforms.uLmMix = lmMix;
-          sh.uniforms.uLmScale = lmScale;
-          sh.uniforms.uLmDebug = { value: params.get('lmdebug') ? 1 : 0 };
-          sh.fragmentShader = sh.fragmentShader
-            .replace('#include <common>', '#include <common>\nuniform sampler2D uLmDay; uniform float uLmMix; uniform float uLmScale; uniform float uLmDebug;')
-            .replace(
-              '#include <aomap_fragment>',
-              `#ifdef USE_AOMAP
-                vec3 lmS = texture2D(aoMap, vAoMapUv).rgb; vec3 lmD = texture2D(uLmDay, vAoMapUv).rgb;
-                vec3 lmI = mix(lmD * lmD, lmS * lmS, uLmMix) * 2.0 * uLmScale;
-                reflectedLight.indirectDiffuse = diffuseColor.rgb * lmI;
-                if (uLmDebug > 0.5) { reflectedLight.indirectDiffuse = lmI * 0.25; reflectedLight.directDiffuse = vec3(0.0); reflectedLight.directSpecular = vec3(0.0); reflectedLight.indirectSpecular = vec3(0.0); }
-                float lmOcc = clamp(dot(lmI, vec3(0.333)) * 1.6, 0.25, 1.0);
-                reflectedLight.indirectSpecular *= lmOcc;
-              #endif`,
-            );
-        };
-        m.needsUpdate = true;
-      };
-      // realistic PBR recipes (macro variation, weathering, roughness variation): src/scene/materials.ts
-      const make = (key: string) => makeMaterial(key, bank, tier);
-      const lamps: THREE.MeshStandardMaterial[] = [];
-      gltf.scene.traverse((o) => {
-        const mesh = o as THREE.Mesh;
-        if (!mesh.isMesh) return;
-        const src = mesh.material as THREE.Material;
-        const key = src.name.split('__')[0];
-        // the AO map belongs to the baked object (node name), not to the material
-        let owner: THREE.Object3D | null = mesh;
-        while (owner && !/^(bld_[A-C]|site)$/.test(owner.name)) owner = owner.parent;
-        const obj = owner?.name ?? src.name.split('__')[1] ?? 'site';
-        const m = make(key);
-        if (!m.transparent && !m.userData.lamp && params.get('lm') !== '0') bakeLight(m, obj);
-        if (m.userData.lamp) lamps.push(m);
-        mesh.material = m;
-        const shadowy = !['glassRail', 'glassClear', 'lamp', 'line'].includes(key);
-        mesh.castShadow = shadowy && !lowEnd;
-        mesh.receiveShadow = !m.transparent;
-      });
-      scene.add(gltf.scene);
-      B.group.getObjectByName('building-kit')!.visible = false;
-      site.group.getObjectByName('site-kit')!.visible = false;
-      const lampGlow = () => lamps.forEach((m) => (m.emissiveIntensity = evening.value));
-      lampGlowFns.push(lampGlow);
-    } catch (err) {
-      console.warn('[scene] detailed GLB failed, keeping procedural buildings', err);
-    }
-  }
-
-  /* Post-processing: none. A bloom pass was removed because on some GPUs one invalid pixel is smeared
-     by the blur into large black patches (seen as the sky turning black while scrolling). */
-  /* ------------------------------ Camera poses ------------------------------ */
-  const slotOf = (id: string) => B.slots.find((s) => s.unit.id === id)!;
-  const showFront = showSlot.facade.clone();
-  const regSlot = slotOf('B-3.2');
-  const regEye = regSlot.facade.clone().addScaledVector(regSlot.normal, 1.0).add(v(0, 0.1, 0));
-  const n = showSlot.normal;
-  const poses: Record<string, Pose> = {
-    hero: { p: v(104, 26, 132), t: v(-18, 14, -6), off: [0, 0], offM: [0.08, 0] },
-    location: { p: v(-150, 78, 300), t: v(20, 24, -160), off: [0.14, 0], offM: [0, -0.14] },
-    homes: { p: v(-8, 42, 158), t: v(0, 12, -2), fit: 160, off: [-0.17, 0], offM: [0, -0.3] },
-    inside: { p: showFront.clone().addScaledVector(n, 24).add(v(-6, 3.5, 0)), t: showFront.clone().add(v(0, -0.4, 0)), off: [0.15, 0], offM: [0, -0.2] },
-    pool: { p: v(-36, 20, 60), t: v(2, 6, 17), off: [0.14, 0], offM: [0, -0.18] },
-    gardens: { p: v(-30, 14, 72), t: v(-62, 3, 38), off: [-0.14, 0], offM: [0, -0.18] },
-    gym: { p: v(57, 12, 49), t: v(36, 2, 36), off: [0.14, 0], offM: [0, -0.18] },
-    parking: { p: v(-112, 48, -22), t: v(12, 2, -50), off: [-0.14, 0], offM: [0, -0.18] },
-    garage: { p: v(-66, 13, -60), t: v(-34, 2.5, -44), off: [0.14, 0], offM: [0, -0.18] },
-    beach: { p: v(30, 14, 110), t: v(0, 7, 60), off: [0, 0], offM: [0, -0.1] },
-    // final chapter: a penthouse terrace looking out over the bay at sunset
-    register: { p: regEye, t: regEye.clone().add(v(-62, -9, 100)), off: [0, 0], offM: [0, 0] },
-  };
-  /* Viewpoints around the development (like the zone strip of an aerial sales viewer): fixed drone
-     positions the visitor can step between; the camera arcs from one to the next. */
-  const STATION_C = v(0, PLATEAU + 7, -8);
-  const STATIONS = [
-    { id: 'south', th: 0.2 }, { id: 'east', th: Math.PI * 0.52 }, { id: 'north', th: Math.PI * 0.96 }, { id: 'west', th: -Math.PI * 0.5 },
-  ];
-  STATIONS.forEach((st0) => {
-    poses['st-' + st0.id] = { p: fromSph(new THREE.Vector3(), STATION_C, Math.log(150), st0.th, 1.08), t: STATION_C.clone(), fit: 175, off: [-0.17, 0], offM: [0, -0.3] };
-  });
+  const N = TOUR.count;
   const isMobile = () => innerWidth < 761;
-  const fitted = (pose: Pose, out: { p: V3; t: V3 }) => {
-    out.t.copy(pose.t);
-    out.p.copy(pose.p);
-    if (pose.fit) {
-      const aspect = innerWidth / innerHeight;
-      const hHalf = Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * aspect);
-      const need = pose.fit / 2 / Math.tan(hHalf);
-      const dir = out.p.clone().sub(out.t);
-      const d = dir.length();
-      out.p.copy(out.t).addScaledVector(dir.normalize(), Math.max(d, Math.min(need, d * 2.4)));
+  const small = isMobile() || (navigator as unknown as { deviceMemory?: number }).deviceMemory! <= 4;
+  const holds = new Map(TOUR.chapters.map((c) => [c.name, c.hold] as const));
+
+  const canvas = document.createElement('canvas'); canvas.className = 'scene'; canvas.setAttribute('aria-hidden', 'true');
+  const frame = document.createElement('div'); frame.className = 'frame';
+  const ov = document.createElement('div'); ov.id = 'labels'; ov.className = 'ov';
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('class', 'units');
+  ov.appendChild(svg); frame.append(ov); stage.prepend(canvas, frame);
+
+  /* ------------------------------------------------------------------------ renderer and loading -- */
+  let renderer: THREE.WebGLRenderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', reversedDepthBuffer: true, stencil: false });
+  } catch (err) {
+    console.warn('[scene] no WebGL2 renderer, showing the stills', err);
+    canvas.remove(); frame.remove();
+    return fallback();
+  }
+  renderer.setClearColor(0x0d1418, 1);
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(TOUR.fov, 16 / 9, 1.5, 32000);
+  const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  const gltf = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+
+  let total = 0, loaded = 0;
+  const progress = () => hooks.onProgress(Math.min(0.97, 0.05 + 0.92 * (loaded / Math.max(1, total))));
+  const track = <T,>(p: Promise<T>): Promise<T> => { total++; progress(); return p.finally(() => { loaded++; progress(); }); };
+  // srgb: a colour image (original or baked), decoded to linear by the GPU before filtering; repeat: a tiling photo
+  const tex = (file: string, o: { mip?: boolean; nearest?: boolean; srgb?: boolean; repeat?: boolean } = {}) => track((async () => {
+    const r = await fetch(url(file)); if (!r.ok) throw new Error(`${file}: ${r.status}`);
+    const bm = await createImageBitmap(await r.blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+    const t = new THREE.Texture(bm as unknown as HTMLImageElement);
+    t.flipY = false; t.colorSpace = o.srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    t.wrapS = t.wrapT = o.repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+    const mip = o.mip !== false && !o.nearest;
+    t.generateMipmaps = mip;
+    t.minFilter = o.nearest ? THREE.NearestFilter : mip ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
+    t.magFilter = o.nearest ? THREE.NearestFilter : THREE.LinearFilter;
+    t.anisotropy = mip ? maxAniso : 1;
+    t.needsUpdate = true;
+    return t;
+  })());
+  const glb = (file: string) => track(gltf.loadAsync(url(file)));
+  const meshesOf = (g: { scene: THREE.Object3D }) => { const out: THREE.Mesh[] = []; g.scene.updateMatrixWorld(true); g.scene.traverse((o) => { if ((o as THREE.Mesh).isMesh) out.push(o as THREE.Mesh); }); return out; };
+  // a glTF's own hierarchy stays whole: meshopt quantization keeps each mesh's decoding scale and offset on its node
+  // the order goes on the meshes only: a Group's renderOrder sorts its whole subtree before anything outside it (the
+  // sea's -1 on its root put it before the sky dome, which then painted over it)
+  const addAll = (g: { scene: THREE.Object3D }, order = 0) => { if (order) g.scene.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.renderOrder = order; }); scene.add(g.scene); };
+
+  const lutU = { uLut: { value: null as THREE.Texture | null }, uLutP: { value: new THREE.Vector3(M.lut.n, M.lut.lo, M.lut.hi) },
+    uSky: { value: null as THREE.Texture | null }, uSkyU0: { value: M.sky?.u0 ?? 0.5 } };
+  const shader = (fs: string, vs: string, extra: Record<string, THREE.IUniform> = {}, o: Partial<THREE.ShaderMaterialParameters> = {}) =>
+    new THREE.ShaderMaterial({ uniforms: { ...lutU, ...extra }, vertexShader: vs, fragmentShader: fs, side: THREE.DoubleSide, ...o });
+
+  /* ------------------------------------------------------------------- the scene, first what frames it -- */
+  const [lut, sky] = await Promise.all([tex(M.lut.file, { mip: false }), M.sky ? tex(small && M.sky.file2k ? M.sky.file2k : M.sky.file, { mip: false }) : Promise.resolve(null)])
+    .catch((err) => { console.error('[scene]', err); return [null, null] as const; });
+  if (!lut) { renderer.dispose(); canvas.remove(); frame.remove(); return fallback(); }
+  lutU.uLut.value = lut; lutU.uSky.value = sky;
+  if (sky) {
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(20000, 64, 32), shader(FS_SKY, VS_WORLD, {}, { side: THREE.BackSide, depthWrite: false, depthTest: false }));
+    dome.renderOrder = -10; dome.frustumCulled = false;
+    dome.onBeforeRender = (_r, _s, cam) => { dome.position.copy(cam.position); dome.updateMatrixWorld(); };
+    scene.add(dome);
+  }
+
+  const groundU: Record<string, THREE.IUniform> = {};
+  const essentials: Promise<unknown>[] = [];
+  if (M.terrain) {
+    const T = M.terrain;
+    // finest last: uW0 the whole terrain, uW2 the site
+    const wins = [...T.windows].sort((a, b) => (b.x1 - b.x0) - (a.x1 - a.x0)).slice(0, 3);
+    while (wins.length < 3) wins.push(wins[wins.length - 1]);
+    // the materials copy their uniforms when made: make them once the windows' textures are in
+    essentials.push(Promise.all([Promise.all(wins.map((w) => tex(small && w.file2k ? w.file2k : w.file))), glb(T.glb), T.sea ? glb(T.sea) : null,
+      T.sunvis ? tex(T.sunvis.file, { mip: false }) : Promise.resolve(null)])
+      .then(([ts, G, Gs, vis]) => {
+        ts.forEach((t, i) => {
+          const w = wins[i];
+          groundU[`uW${i}`] = { value: t };
+          groundU[`uR${i}`] = { value: new THREE.Vector4(w.x0, w.z0, 1 / (w.x1 - w.x0), 1 / (w.z1 - w.z0)) };
+        });
+        const terrainMat = shader(FS_TERRAIN, VS_WORLD, groundU, { side: THREE.FrontSide });
+        for (const m of meshesOf(G)) m.material = terrainMat;
+        addAll(G);
+        const sunE = new THREE.Vector3(...(M.sun?.color ?? [1, 0.58, 0.31])).multiplyScalar((M.sun?.strength ?? 0) * (M.film_exposure ?? 1));
+        const sv = T.sunvis;
+        const sunU = { uSunDir: { value: new THREE.Vector3(...(M.sun?.dir ?? [0, 1, 0])).normalize() }, uSunE: { value: sunE },
+          // without the map every point is off it (in the sun)
+          uVis: { value: vis }, uRV: { value: sv && vis ? new THREE.Vector4(sv.x0, sv.z0, 1 / (sv.x1 - sv.x0), 1 / (sv.z1 - sv.z0)) : new THREE.Vector4(1e9, 1e9, 1, 1) } };
+        // the terrain's heights, for the sea's reflections: rendered once from straight above into a float target
+        const hU = { uH: { value: null as THREE.Texture | null }, uHR: { value: new THREE.Vector4() }, uHOn: { value: 0 } };
+        const [bx0, bx1, bz0, bz1] = T.bounds ?? [0, 1, 0, 1];
+        if (T.bounds && renderer.extensions.has('EXT_color_buffer_float')) {
+          const rt = new THREE.WebGLRenderTarget(1024, 1024, { type: THREE.HalfFloatType, depthBuffer: false, generateMipmaps: false,
+            minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+          const hs = new THREE.Scene();
+          const hm = new THREE.ShaderMaterial({ vertexShader: VS_WORLD, depthTest: false, depthWrite: false, side: THREE.DoubleSide,
+            fragmentShader: 'varying vec3 vP; varying vec3 vN; void main() { gl_FragColor = vec4(vP.y, 0.0, 0.0, 1.0); }' });
+          for (const m of meshesOf(G)) { const c = new THREE.Mesh(m.geometry, hm); c.matrixAutoUpdate = false; c.matrix.copy(m.matrixWorld); c.matrixWorld.copy(m.matrixWorld); c.frustumCulled = false; hs.add(c); }
+          const w = bx1 - bx0, h = bz1 - bz0;
+          const oc = new THREE.OrthographicCamera(-w / 2, w / 2, h / 2, -h / 2, 1, 4000);
+          oc.position.set((bx0 + bx1) / 2, 2000, (bz0 + bz1) / 2); oc.up.set(0, 0, -1); oc.lookAt((bx0 + bx1) / 2, 0, (bz0 + bz1) / 2); oc.updateMatrixWorld();
+          const prevClear = renderer.getClearColor(new THREE.Color()), prevA = renderer.getClearAlpha();
+          renderer.setRenderTarget(rt); renderer.setClearColor(0x000000, 1); renderer.clear(); renderer.render(hs, oc); renderer.setRenderTarget(null);
+          renderer.setClearColor(prevClear, prevA);
+          hm.dispose();
+          // the target's v runs up the image: its top row is the camera's up, three.js -z (bz0)
+          Object.assign(hU, { uH: { value: rt.texture }, uHR: { value: new THREE.Vector4(bx0, bz1, 1 / w, 1 / h) }, uHOn: { value: 1 } });
+        }
+        if (Gs) { const seaMat = shader(FS_SEA, VS_WORLD, { ...groundU, ...sunU, ...hU }, { defines: { MARCH: small ? 24 : 40, MARCH_GROW: small ? '1.32' : '1.2' } }); for (const m of meshesOf(Gs)) m.material = seaMat; addAll(Gs, -1); }
+      }));
+  }
+  const glassMat = shader(FS_GLASS, VS_WORLD, { uF0: { value: 0.045 }, uTint: { value: new THREE.Vector3(0.012, 0.014, 0.016) }, uBase: { value: 0.18 } }, { transparent: true, depthWrite: false });
+  const waterMat = shader(FS_GLASS, VS_WORLD, { uF0: { value: 0.02 }, uTint: { value: new THREE.Vector3(0.0, 0.02, 0.03) }, uBase: { value: 0.06 } }, { transparent: true, depthWrite: false });
+  let hasWater = false;
+  // the PBR photos, each loaded once (phones: 1k)
+  const photos = new Map<string, Promise<THREE.Texture>>();
+  const photo = (set: string) => {
+    const s = M.detail_sets?.[set];
+    if (!s) return Promise.reject(new Error(`no photo ${set}`));
+    if (!photos.has(set)) photos.set(set, tex(small && s.file1k ? s.file1k : s.file, { srgb: true, repeat: true }));
+    return photos.get(set)!;
+  };
+  for (const [name, g] of Object.entries(M.static)) {
+    const files = small ? [g.albedo2k ?? g.albedo, g.light2k ?? g.light, g.extra2k ?? g.extra] : [g.albedo, g.light, g.extra];
+    const keys = (g.detail ?? []).filter((k) => M.details?.[k]);
+    essentials.push(Promise.all([glb(g.glb), tex(files[0], { srgb: g.albedo_srgb }), tex(files[1]), tex(files[2]), Promise.all(keys.map((k) => photo(M.details![k].set)))])
+      .then(([G, a, l, x, ph]) => {
+        const maps = { uAlb: { value: a }, uLight: { value: l }, uExtra: { value: x } };
+        const defs = g.albedo_srgb ? { ALB_SRGB: 1 } : {};
+        const base = shader(FS_STATIC, VS_STATIC, maps, { defines: defs });
+        const byKey = new Map(keys.map((k, i) => {
+          const d = M.details![k];
+          // Blender's Euler XYZ is Rz Ry Rx: three.js order 'ZYX'
+          const R = new THREE.Matrix3().setFromMatrix4(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(d.rot[0], d.rot[1], d.rot[2], 'ZYX')));
+          return [k, shader(FS_STATIC, VS_STATIC, { ...maps, uPhoto: { value: ph[i] }, uSat: { value: d.sat }, uBlend: { value: d.blend },
+            uMapS: { value: new THREE.Vector3(...d.scale) }, uMapR: { value: R }, uMapL: { value: new THREE.Vector3(...d.loc) } }, { defines: { ...defs, DETAIL: 1 } })] as const;
+        }));
+        // one primitive per finish: its glTF material's name is the finish's key
+        for (const m of meshesOf(G as { scene: THREE.Object3D })) { m.material = byKey.get((m.material as THREE.Material).name) ?? base; m.name = name; }
+        addAll(G as { scene: THREE.Object3D });
+      }));
+    if (g.glass) essentials.push(glb(g.glass).then((G) => {
+      for (const m of meshesOf(G)) {
+        const water = /water|pool/i.test((m.material as THREE.Material).name || m.name);
+        hasWater ||= water;
+        m.material = water ? waterMat : glassMat;
+      }
+      addAll(G, 2);
+    }));
+  }
+  const essentialsDone = Promise.all(essentials);
+  const ok = await essentialsDone.then(() => true).catch((err) => { console.error('[scene] the scene did not load', err); return false; });
+  if (!ok) { renderer.dispose(); canvas.remove(); frame.remove(); return fallback(); }
+  if (M.pool && !hasWater) glb(M.pool.glb).then((G) => { for (const m of meshesOf(G)) m.material = waterMat; addAll(G, 2); dirty = true; }).catch((e) => console.warn('[scene] pool', e));
+
+  /* ------------------------------------------------------------------------------- the plants, after -- */
+  const CELL = 140;
+  // kinds with a finer mesh: smaller cells, the finer mesh for the cells near the camera (nearer on phones: the
+  // coarse olive's enlarged leaves read as shards up close, and the finer mesh is only 0.7 MB)
+  const CELL_HI = 48, NEAR = small ? 25 : 40;
+  // small plants stop being drawn far off (a lavender is under a pixel at 300 m); trees and props always draw
+  const plantMeshes: THREE.InstancedMesh[] = [];
+  const reach = (p: { tris?: number; count: number }) => ((p.tris ?? 9999) <= 800 ? 320 : p.count > 1000 ? 650 : Infinity);
+  const cullPlants = () => {
+    for (const im of plantMeshes) {
+      const s = im.boundingSphere!, d = camera.position.distanceTo(s.center) - s.radius;
+      const hi = im.userData.hi as THREE.InstancedMesh | undefined;
+      im.visible = d < im.userData.reach && !(hi && d < NEAR);
+      if (hi) hi.visible = d < NEAR;
     }
-    return out;
+  };
+  const loadPlants = async () => {
+    if (!M.plants || !M.instances || !M.probes) return;
+    const [bin, probes] = await Promise.all([
+      fetch(url(M.instances.file)).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.arrayBuffer(); }),
+      tex(M.probes.file, { nearest: true }),
+    ]);
+    const X = new Float32Array(bin), S = M.instances.stride;
+    const plantU = { uProbes: { value: probes }, uPer: { value: M.probes.per }, uPW: { value: M.probes.width } };
+    const mtx = new THREE.Matrix4();
+    // the biggest populations first: the trees and hedges carry the gardens
+    const order = [...M.plants].sort((a, b) => b.count - a.count);
+    await Promise.all(order.map(async (p) => {
+      const hiOn = !!p.hi && NEAR > 0;
+      const [G, alb, H] = await Promise.all([glb(p.glb), p.albedo ? tex(small && p.albedo1k ? p.albedo1k : p.albedo, { srgb: p.albedo_srgb }) : Promise.resolve(null), hiOn ? glb(p.hi!.glb) : Promise.resolve(null)]);
+      const node = meshesOf(G)[0];
+      if (!node) return;
+      const nodeH = H ? meshesOf(H)[0] : undefined;
+      const procedural = !p.albedo || !node.geometry.getAttribute('uv');
+      const defs = { ...(procedural ? { PROCEDURAL: 1 } : {}), ...(node.geometry.getAttribute('_pattern2') ? { TWO_SIDED: 1 } : {}), ...(p.albedo_srgb ? { ALB_SRGB: 1 } : {}) };
+      const mat = shader(FS_PLANT, VS_PLANT, { ...plantU, uAlb: { value: alb } }, { defines: defs });
+      // one instanced mesh per patch of ground, so the camera culls what it does not see
+      const size = nodeH ? CELL_HI : CELL;
+      const cells = new Map<string, number[]>();
+      for (let j = 0; j < p.count; j++) {
+        const i = p.start + j, o = i * S;
+        const key = `${Math.floor(X[o + 9] / size)},${Math.floor(X[o + 11] / size)}`;
+        (cells.get(key) ?? cells.set(key, []).get(key)!).push(i);
+      }
+      // the mesh's node holds its quantization's decoding transform: it goes under every instance's own
+      const build = (src: THREE.Mesh, ids: number[], iid: THREE.InstancedBufferAttribute, tint: THREE.InstancedBufferAttribute) => {
+        const base = src.geometry as THREE.BufferGeometry, nodeM = src.matrixWorld;
+        const g = new THREE.BufferGeometry();
+        for (const [k, a] of Object.entries(base.attributes)) g.setAttribute(k, a);
+        if (base.index) g.setIndex(base.index);
+        g.setAttribute('aIid', iid); g.setAttribute('aTint', tint);
+        const im = new THREE.InstancedMesh(g, mat, ids.length);
+        ids.forEach((i, n) => {
+          const o = i * S;
+          mtx.set(X[o], X[o + 3], X[o + 6], X[o + 9], X[o + 1], X[o + 4], X[o + 7], X[o + 10], X[o + 2], X[o + 5], X[o + 8], X[o + 11], 0, 0, 0, 1);
+          im.setMatrixAt(n, mtx.multiply(nodeM));
+        });
+        im.computeBoundingSphere();
+        im.name = p.name;
+        return im;
+      };
+      for (const ids of cells.values()) {
+        const iid = new Float32Array(ids.length), tint = new Float32Array(ids.length * 3);
+        ids.forEach((i, n) => { const o = i * S; iid[n] = i; tint.set([X[o + 12], X[o + 13], X[o + 14]], n * 3); });
+        const aI = new THREE.InstancedBufferAttribute(iid, 1), aT = new THREE.InstancedBufferAttribute(tint, 3);
+        const im = build(node, ids, aI, aT);
+        im.userData.reach = reach(p);
+        if (nodeH) {
+          const hm = build(nodeH, ids, aI, aT);
+          hm.visible = false; im.userData.hi = hm; scene.add(hm);
+        }
+        plantMeshes.push(im);
+        scene.add(im);
+      }
+      dirty = true;
+    }));
   };
 
-  /* ------------------------------ Scroll-driven camera (Lenis + GSAP ScrollTrigger) ------------------------------ */
-  let lenis: Lenis | null = null;
-  if (!shot) {
-    lenis = new Lenis({ lerp: 0.075, wheelMultiplier: 0.8, touchMultiplier: 1.2, anchors: { duration: 2.6, offset: 0 }, prevent: (node) => !!node.closest?.('[data-lenis-prevent]') });
-    lenis.on('scroll', ScrollTrigger.update);
-    gsap.ticker.add((t) => lenis!.raf(t * 1000));
-    gsap.ticker.lagSmoothing(0);
-    document.documentElement.classList.add('lenis-on');
-  }
-  const proxy = { tx: 0, ty: 0, tz: 0, lr: 0, th: 0, ph: 1, ox: 0, oy: 0 };
-  const poseVals = (name: string, drift = 0) => {
-    const pose = poses[name];
-    const f = fitted(pose, { p: new THREE.Vector3(), t: new THREE.Vector3() });
-    if (drift) {
-      // slow cinematic dolly + orbit while the visitor reads the panel
-      const off = f.p.clone().sub(f.t);
-      off.applyAxisAngle(v(0, 1, 0), 0.07 * drift).multiplyScalar(1 - 0.08 * drift);
-      f.p.copy(f.t).add(off);
-    }
-    const o = (isMobile() ? pose.offM : pose.off) ?? [0, 0];
-    const sph = toSph(f.p, f.t);
-    return { tx: f.t.x, ty: f.t.y, tz: f.t.z, lr: sph.lr, th: sph.th, ph: sph.ph, ox: o[0], oy: o[1] };
-  };
+  /* -------------------------------------------------------- the scroll: chapters and the playhead -- */
   interface Stop { name: string; el: HTMLElement; top: number; h: number }
   let stops: Stop[] = [];
-  let tl: gsap.core.Timeline | null = null;
-  let trig: ScrollTrigger | null = null;
-  let maxScroll = 1;
-  const absTop = (el: HTMLElement) => el.getBoundingClientRect().top + scrollY;
-  const secTop = (id: string) => stops.find((s) => s.el.id === id || s.name === id);
-  const buildPath = () => {
-    tl?.kill();
-    trig?.kill();
-    const vh = innerHeight;
-    maxScroll = Math.max(1, document.documentElement.scrollHeight - vh);
-    stops = Array.from(document.querySelectorAll<HTMLElement>('[data-cam]')).map((el) => ({ name: el.dataset.cam!, el, top: absTop(el), h: el.offsetHeight }));
-    Object.assign(proxy, poseVals(stops[0].name));
-    tl = gsap.timeline({ paused: true });
-    let prevEnd = 0;
-    let lastTh = proxy.th; // azimuth unwrapped along the path so every move takes the short way round
-    stops.forEach((s, i) => {
-      let holdStart = 0;
-      if (i > 0) {
-        // long, eased transitions that start as the next chapter enters the screen
-        const start = Math.max(prevEnd, s.top - vh * 1.1);
-        const end = Math.max(start + 1, s.top + vh * 0.05);
-        const pv = poseVals(s.name);
-        pv.th = lastTh = wrapTo(pv.th, lastTh);
-        tl!.to(proxy, { ...pv, duration: end - start, ease: 'sine.inOut' }, start);
-        holdStart = end;
-      }
-      const holdEnd = s.top + s.h - vh;
-      if (holdEnd > holdStart + 1) {
-        const dv = poseVals(s.name, 1);
-        dv.th = lastTh = wrapTo(dv.th, lastTh);
-        tl!.to(proxy, { ...dv, duration: holdEnd - holdStart, ease: 'none' }, holdStart);
-      }
-      prevEnd = Math.max(holdEnd, holdStart);
-    });
-    tl.set({}, {}, maxScroll);
-    trig = ScrollTrigger.create({ start: 0, end: maxScroll, scrub: SCRUB, animation: tl });
-  };
-
-  /* Chapter panels are revealed in place by main.ts (no scroll-in); only the hero copy animates here. */
-  if (!shot) gsap.from('.hero-inner > *', { y: 30, opacity: 0, duration: 1.8, ease: 'expo.out', stagger: 0.1, delay: 0.2 });
-
-  /* ------------------------------ Overrides: unit focus & interior ------------------------------ */
-  const ov = { blend: 0, p: new THREE.Vector3(), t: new THREE.Vector3() };
-  let camMode: 'scroll' | 'unit' | 'interior' = 'scroll';
-  let selected = -1;
-  let hovered = -1;
-  let filter = 'all';
-  let bfilter = 'all';
-  let station = -1;
-  const look = { yaw: 0, pitch: 0, gy: 0, gp: 0, sy: 0, sp: 0 };
-  const roomById = (id: RoomId) => interior.rooms.find((r) => r.id === id)!;
-  const toWorld = (p: V3) => interior.group.localToWorld(p.clone());
-  const sp = new THREE.Vector3(), st = new THREE.Vector3();
-
-  let flyTween: gsap.core.Tween | null = null;
-  const flyTo = (p: V3, t: V3, dur = DUR_FLY, arc = true) => {
-    if (ov.blend < 0.01) {
-      ov.p.copy(camera.position);
-      ov.t.copy(st);
+  let keys: [number, number][] = [];   // (scroll y, frame), increasing
+  const vh = () => innerHeight;
+  const measure = () => {
+    stops = Array.from(document.querySelectorAll<HTMLElement>('[data-cam]')).map((el) => ({ name: el.dataset.cam!, el, top: el.getBoundingClientRect().top + scrollY, h: el.offsetHeight }));
+    // a chapter's band: from when its section reaches the middle of the window to when the next one does
+    const tour = stops.filter((s) => holds.has(s.name));
+    const H = vh(), maxY = Math.max(1, document.documentElement.scrollHeight - H);
+    const gallery = document.getElementById('gallery');
+    const endY = gallery ? Math.min(maxY, gallery.getBoundingClientRect().top + scrollY - H * 0.6) : maxY;
+    const band = tour.map((s, i) => [i === 0 ? 0 : s.top - H * 0.5, i < tour.length - 1 ? tour[i + 1].top - H * 0.5 : endY]);
+    // a flight takes scroll in proportion to its frames, centred on the boundary, leaving each hold at least 30 % of its band
+    const per = H * 0.021;
+    const k: [number, number][] = [];
+    for (let i = 0; i < tour.length; i++) {
+      const [f0, f1] = holds.get(tour[i].name)!;
+      const [a, b] = band[i];
+      const len = b - a;
+      const prevT = i > 0 ? (f0 - holds.get(tour[i - 1].name)![1]) * per : 0;
+      const nextT = i < tour.length - 1 ? (holds.get(tour[i + 1].name)![0] - f1) * per : 0;
+      let inn = i > 0 ? prevT * 0.55 : 0, out = i < tour.length - 1 ? nextT * 0.45 : 0;
+      const room = len * 0.7;
+      if (inn + out > room) { const s = room / (inn + out); inn *= s; out *= s; }
+      k.push([a + inn, f0], [b - out, f1]);
     }
-    const p0 = ov.p.clone(), t0 = ov.t.clone();
-    const a = toSph(p0, t0), b = toSph(p, t);
-    b.th = wrapTo(b.th, a.th);
-    const travel = t0.distanceTo(t) + Math.abs(Math.exp(a.lr) - Math.exp(b.lr)) + Math.abs(b.th - a.th) * Math.exp(a.lr);
-    const lift = Math.min(0.28, travel / 600); // longer moves rise a little mid-flight
-    const k = { u: 0 };
-    flyTween?.kill();
-    flyTween = gsap.to(k, {
-      u: 1, duration: dur, ease: EASE_FLY,
-      onUpdate: () => {
-        const u = k.u;
-        ov.t.lerpVectors(t0, t, u);
-        if (!arc) { ov.p.lerpVectors(p0, p, u); return; }
-        const bump = Math.sin(Math.PI * u) * lift;
-        fromSph(ov.p, ov.t, a.lr + (b.lr - a.lr) * u + bump, a.th + (b.th - a.th) * u, Math.max(0.12, a.ph + (b.ph - a.ph) * u - bump * 0.35));
-      },
-    });
-    gsap.to(ov, { blend: 1, duration: dur * 0.75, ease: 'sine.inOut', overwrite: true });
+    if (!k.length) k.push([0, 0]);
+    k[0][0] = 0;
+    k.push([maxY + 1, k[k.length - 1][1]]);
+    keys = k;
   };
-  const release = (dur = 2.4) => gsap.to(ov, { blend: 0, duration: dur, ease: 'sine.inOut', overwrite: true });
-
-  const recolor = () => {
-    UNITS.forEach((u, i) => {
-      const match = (filter === 'all' || String(u.type.beds) === filter) && (bfilter === 'all' || u.building === bfilter);
-      const c = (match ? STATUS_COLOR[u.status] : STATUS_COLOR.muted).clone();
-      if (i === hovered && match) c.lerp(new THREE.Color('#ffffff'), 0.35);
-      if (i === selected) c.lerp(new THREE.Color('#ffffff'), 0.5);
-      B.overlay.setColorAt(i, c);
-    });
-    B.overlay.instanceColor!.needsUpdate = true;
-  };
-
-  const focusUnit = (id: string | null) => {
-    if (!id) {
-      selected = -1;
-      recolor();
-      if (camMode === 'unit') {
-        // back to the viewpoint the visitor chose, or back to the scroll path
-        if (station >= 0) goStation(station); else { camMode = 'scroll'; release(); }
-      }
-      return;
+  const frameAt = (y: number) => {
+    if (y <= keys[0][0]) return keys[0][1];
+    for (let i = 1; i < keys.length; i++) {
+      const [y1, f1] = keys[i];
+      if (y <= y1) { const [y0, f0] = keys[i - 1]; return f0 + (f1 - f0) * ((y - y0) / Math.max(1e-6, y1 - y0)); }
     }
-    const s = slotOf(id);
-    selected = s.unit.index;
-    recolor();
-    if (camMode === 'interior') exitInterior(false);
-    camMode = 'unit';
-    const dist = isMobile() ? 52 : 42;
-    const side = new THREE.Vector3(-s.normal.z, 0, s.normal.x);
-    const p = s.facade.clone().addScaledVector(s.normal, dist).addScaledVector(side, isMobile() ? 0 : -9).add(v(0, 5, 0));
-    const t = s.facade.clone().addScaledVector(side, isMobile() ? 0 : -6).add(v(0, isMobile() ? -5 : 0, 0));
-    flyTo(p, t);
+    return keys[keys.length - 1][1];
   };
-
-  const goStation = (i: number) => {
-    if (camMode === 'interior') exitInterior(false);
-    station = (i + STATIONS.length) % STATIONS.length;
-    camMode = 'unit';
-    const f = fitted(poses['st-' + STATIONS[station].id], { p: new THREE.Vector3(), t: new THREE.Vector3() });
-    flyTo(f.p, f.t, DUR_FLY + 0.4);
-    hooks.onStation?.(station);
-  };
-
-  let orientationOn = false;
-  let gyroBase: { a: number; b: number } | null = null;
-  const onOrient = (e: DeviceOrientationEvent) => {
-    if (e.alpha == null || e.beta == null) return;
-    if (!gyroBase) gyroBase = { a: e.alpha, b: e.beta };
-    let da = e.alpha - gyroBase.a;
-    if (da > 180) da -= 360;
-    if (da < -180) da += 360;
-    look.gy = THREE.MathUtils.degToRad(da) * 0.9;
-    look.gp = THREE.MathUtils.clamp(THREE.MathUtils.degToRad(e.beta - gyroBase.b) * 0.6, -0.6, 0.6);
-  };
-  const enableGyro = async () => {
-    if (orientationOn || !('DeviceOrientationEvent' in window) || !matchMedia('(pointer: coarse)').matches) return;
-    const DOE = DeviceOrientationEvent as unknown as { requestPermission?: () => Promise<string> };
-    try {
-      if (DOE.requestPermission && (await DOE.requestPermission()) !== 'granted') return;
-      addEventListener('deviceorientation', onOrient);
-      orientationOn = true;
-    } catch { /* permission refused: drag still works */ }
-  };
-
-  const goRoom = (id: RoomId, dur = 2.6) => {
-    const r = roomById(id);
-    gsap.to(look, { yaw: 0, pitch: 0, duration: dur * 0.6, ease: 'sine.inOut', overwrite: true });
-    gyroBase = null;
-    flyTo(toWorld(r.eye), toWorld(r.lookAt), dur, false);
-    hotspots.forEach((h) => (h.hidden = h.dataset.room === id));
-  };
-  const enterInterior = () => {
-    if (camMode === 'unit') { selected = -1; recolor(); hooks.onUnitPicked(null); }
-    camMode = 'interior';
-    enableGyro();
-    hooks.onInterior(true);
-    goRoom('living', 3.4);
-  };
-  const exitInterior = (releaseCam = true) => {
-    if (camMode !== 'interior') return;
-    camMode = 'scroll';
-    hooks.onInterior(false);
-    hotspots.forEach((h) => (h.hidden = true));
-    if (releaseCam) release(2.6);
-  };
-
-  /* ------------------------------ Labels & hotspots (DOM) ------------------------------ */
-  const labels = region.landmarks.map((l, i) => {
-    const el = document.createElement('div');
-    el.className = 'lbl' + (l.home ? ' home' : '');
-    el.innerHTML = `<div class="lbl-card"><b>${l.title}</b><span>${l.time}</span></div>`;
-    labelsEl.appendChild(el);
-    return { l, el, i };
-  });
-  const hotspots = interior.rooms.map((r) => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'hotspot';
-    b.dataset.room = r.id;
-    b.textContent = r.label;
-    b.hidden = true;
-    b.tabIndex = -1; // the panel's room buttons are the keyboard path
-    b.addEventListener('click', () => goRoom(r.id));
-    labelsEl.appendChild(b);
-    return b;
-  });
-  const tip = document.createElement('div');
-  tip.className = 'lbl';
-  labelsEl.appendChild(tip);
-
-  const _proj = new THREE.Vector3();
-  const place = (el: HTMLElement, pos: V3, on: boolean) => {
-    _proj.copy(pos).project(camera);
-    const vis = on && _proj.z < 1 && Math.abs(_proj.x) < 1.1 && Math.abs(_proj.y) < 1.1;
-    el.classList.toggle('on', vis);
-    if (vis) el.style.transform = `translate(${((_proj.x + 1) / 2) * innerWidth}px, ${((1 - _proj.y) / 2) * innerHeight}px) translate(-50%, -100%)`;
-  };
-
-  /* ------------------------------ Interactive scene: 3D pins, building hover, explore mode ------------------------------ */
-  const Y0 = PLATEAU;
-  const hotspotsData: Hotspot[] = [
-    ...BUILDINGS.map((b): Hotspot => {
-      const homes = UNITS.filter((u) => u.building === b.id);
-      const avail = homes.filter((u) => u.status === 'available').length;
-      return { id: 'bld-' + b.id, title: b.name, subtitle: `${avail} of ${homes.length} homes available`, position: v(b.x, Y0 + PLINTH + b.floors * FLOOR_H + 4.5, b.z), kind: 'building' };
-    }),
-    { id: 'pool', title: 'Pool & sun deck', subtitle: '25 m · facing the sea', position: v(0, Y0 + 3, 20), kind: 'amenity' },
-    { id: 'gardens', title: 'Gardens', subtitle: 'Olives, lavender, palms', position: v(-48, Y0 + 4, 38), kind: 'amenity' },
-    { id: 'gym', title: 'Gym pavilion', subtitle: 'Opens onto the garden', position: v(36, Y0 + 6, 36), kind: 'amenity' },
-    { id: 'beach', title: 'Beach gate', subtitle: '3 min to the sand', position: v(0, Y0 + 4, 66), kind: 'amenity' },
-    { id: 'parking', title: 'Solar car park', subtitle: '40 spaces · EV charging', position: v(10, Y0 + 6, -48), kind: 'parking' },
-    { id: 'garage', title: 'Private garage', subtitle: 'Underground · lift to every floor', position: v(-36, Y0 + 5, -42), kind: 'parking' },
-  ];
-  // per building: an oriented outline (accent) for hover/selection + an AABB for picking
-  const buildingHits: BuildingHit[] = [];
-  const outlines = new Map<string, THREE.LineSegments>();
-  const outlineMat = new THREE.LineBasicMaterial({ color: '#d9774a', transparent: true, opacity: 0.95, depthTest: false });
-  for (const b of BUILDINGS) {
-    const W = b.cols * UNIT_W;
-    const H = PLINTH + b.floors * FLOOR_H + 1.4;
-    const D = BUILDING_D + TERRACE_D + 1.2;
-    const box = new THREE.BoxGeometry(W + 1.6, H, D);
-    const line = new THREE.LineSegments(new THREE.EdgesGeometry(box), outlineMat);
-    line.position.set(b.x, PLATEAU + H / 2, b.z + TERRACE_D / 2);
-    line.rotation.y = b.rotY;
-    line.visible = false;
-    line.renderOrder = 20;
-    scene.add(line);
-    line.updateMatrixWorld(true);
-    outlines.set('bld-' + b.id, line);
-    const homes = UNITS.filter((u) => u.building === b.id);
-    const avail = homes.filter((u) => u.status === 'available').length;
-    buildingHits.push({ id: 'bld-' + b.id, name: b.name, meta: `${homes.length} homes · ${avail} available`, box: new THREE.Box3().setFromObject(line) });
-  }
-  let hoverBuilding: string | null = null;
-  let selectedBuilding: string | null = null;
-  const refreshOutlines = () => outlines.forEach((l, id) => (l.visible = id === hoverBuilding || id === selectedBuilding));
-  const buildingPose = (id: string) => {
-    const b = BUILDINGS.find((x) => 'bld-' + x.id === id)!;
-    const n = v(Math.sin(b.rotY), 0, Math.cos(b.rotY));
-    const c = v(b.x, PLATEAU + 9, b.z);
-    return { p: c.clone().addScaledVector(n, isMobile() ? 92 : 70).add(v(isMobile() ? 0 : 14, 14, 0)), t: c.clone().add(v(0, 2, 0)) };
-  };
-  let poi: string | null = null;
-  const openPoi = (id: string) => {
-    if (active === 'homes' && id.startsWith('bld-') && !interact.explore.active) {
-      bfilter = id.slice(4);
-      recolor();
-      hooks.onBuildingFilter?.(bfilter);
-      selectedBuilding = id;
-      refreshOutlines();
-      camMode = 'unit';
-      const bp = buildingPose(id);
-      flyTo(bp.p, bp.t);
-      return;
-    }
-    if (interact.explore.active) interact.explore.exit();
-    if (camMode === 'interior') exitInterior(false);
-    poi = id;
-    camMode = 'unit';
-    interact.setActive(id);
-    if (id.startsWith('bld-')) {
-      selectedBuilding = id;
-      refreshOutlines();
-      const bp = buildingPose(id);
-      flyTo(bp.p, bp.t);
-    } else {
-      const f = fitted(poses[id] ?? poses.pool, { p: new THREE.Vector3(), t: new THREE.Vector3() });
-      flyTo(f.p, f.t);
-    }
-    hooks.onInfo?.(id);
-  };
-  const closePoi = (releaseCam = true) => {
-    if (!poi) return;
-    poi = null;
-    selectedBuilding = null;
-    refreshOutlines();
-    interact.setActive(null);
-    hooks.onInfo?.(null);
-    if (releaseCam && camMode === 'unit') { camMode = 'scroll'; release(); }
-  };
-  const interact = createInteract({
-    camera,
-    dom: canvas,
-    layer: labelsEl,
-    hotspots: hotspotsData,
-    buildings: buildingHits,
-    onHotspot: (id) => openPoi(id),
-    onBuilding: (id) => openPoi(id),
-    onBuildingHover: (id) => { hoverBuilding = id; refreshOutlines(); },
-    onExploreChange: (on) => {
-      if (on) { lenis?.stop(); } else { lenis?.start(); }
-      hooks.onExplore?.(on);
-    },
-  });
-  const exploreCam = { p: new THREE.Vector3(), t: new THREE.Vector3() };
-  const setExplore = (on: boolean) => {
-    if (on && !interact.explore.active) {
-      closePoi(false);
-      if (camMode === 'interior') exitInterior(false);
-      camMode = 'scroll';
-      ov.blend = 0;
-      interact.explore.enter(v(0, PLATEAU + 8, -8), camera.position.clone());
-    } else if (!on && interact.explore.active) {
-      interact.explore.exit();
-    }
-  };
-
-  /* ------------------------------ Pointer: picking, look-around, parallax ------------------------------ */
-  const ray = new THREE.Raycaster();
-  const ndc = new THREE.Vector2();
-  const mouse = { x: 0, y: 0, sx: 0, sy: 0 };
-  let active = 'hero';
-  let pickable = false;
-  let down: { x: number; y: number; t: number } | null = null;
-  let dragging = false;
-  const pickAt = (cx: number, cy: number) => {
-    ndc.set((cx / innerWidth) * 2 - 1, -(cy / innerHeight) * 2 + 1);
-    ray.setFromCamera(ndc, camera);
-    // only units that are visible (bedroom filter) and already revealed (floor-by-floor fill) are pickable
-    for (const hit of ray.intersectObject(B.overlay, false)) {
-      const i = hit.instanceId ?? -1;
-      if (i < 0) continue;
-      const u = UNITS[i];
-      if (filter !== 'all' && String(u.type.beds) !== filter) continue;
-      if (bfilter !== 'all' && u.building !== bfilter) continue;
-      if (B.slots[i].facade.y - FLOOR_H / 2 > reveal.value) continue;
-      return i;
-    }
-    return -1;
-  };
-  addEventListener('pointermove', (e) => {
-    if (e.pointerType !== 'mouse') return;
-    mouse.x = (e.clientX / innerWidth) * 2 - 1;
-    mouse.y = (e.clientY / innerHeight) * 2 - 1;
-  }, { passive: true });
-  canvas.addEventListener('pointerdown', (e) => {
-    down = { x: e.clientX, y: e.clientY, t: performance.now() };
-    dragging = camMode === 'interior';
-    if (dragging) canvas.style.cursor = 'grabbing';
-  });
-  addEventListener('pointerup', (e) => {
-    if (down && camMode === 'interior') { dragging = false; canvas.style.cursor = 'grab'; }
-    if (down && pickable && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 8 && performance.now() - down.t < 600) {
-      const i = pickAt(e.clientX, e.clientY);
-      if (i >= 0) {
-        const id = UNITS[i].id;
-        focusUnit(id);
-        hooks.onUnitPicked(id);
-      }
-    }
-    down = null;
-  });
-  canvas.addEventListener('pointermove', (e) => {
-    if (dragging && down) {
-      // inertial look-around: drag sets a target, the camera eases towards it
-      look.yaw += e.movementX * 0.0042 * (e.pointerType === 'touch' ? 1.4 : 1);
-      if (e.pointerType !== 'touch') look.pitch = THREE.MathUtils.clamp(look.pitch + e.movementY * 0.0028, -0.7, 0.7);
-      return;
-    }
-    if (camMode === 'interior') canvas.style.cursor = 'grab';
-    if (!pickable || e.pointerType === 'touch') return;
-    const i = pickAt(e.clientX, e.clientY);
-    if (i !== hovered) {
-      hovered = i;
-      canvas.style.cursor = i >= 0 ? 'pointer' : '';
-      recolor();
-      if (i >= 0) {
-        const u = UNITS[i];
-        tip.innerHTML = `<div class="lbl-card"><b>${u.id}</b><span>${STATUS_LABEL[u.status]}${u.status === 'sold' ? '' : ' · ' + fmtPrice(u.price)}</span></div>`;
-      }
-    }
-  });
-  canvas.addEventListener('pointerleave', () => {
-    if (hovered >= 0) { hovered = -1; recolor(); canvas.style.cursor = ''; }
-  });
-
-
-  /* ------------------------------ GLB models (Meshy) replacing procedural props ------------------------------ */
-  const specs: PropSpec[] = [
-    { file: 'palm.glb', hide: [palmsObj], slots: site.palmSlots, fit: { height: 9 } },
-    { file: 'olive-tree.glb', hide: [site.group.getObjectByName('olives')], slots: site.slots.olives, fit: { height: 4.2 } },
-    { file: 'cypress.glb', hide: [site.group.getObjectByName('cypress')], slots: site.slots.cypress, fit: { height: 9.5 } },
-    { file: 'sun-lounger.glb', hide: [site.group.getObjectByName('loungers')], slots: site.slots.loungers, fit: { length: 2.0 } },
-    { file: 'parasol.glb', hide: [site.group.getObjectByName('parasols')], slots: site.slots.parasols, fit: { height: 2.9 } },
-    { file: 'yacht.glb', hide: [region.boats], slots: region.boatSlots, fit: { length: 14 }, shadows: false },
-  ];
-  const carFiles = ['car-hatchback.glb', 'car-suv.glb', 'car-sedan.glb'].filter((f) => availableModels.has(f));
-  carFiles.forEach((file, k) => {
-    specs.push({ file, hide: [site.group.getObjectByName('cars')], slots: site.slots.cars.filter((_, i) => i % carFiles.length === k), fit: { length: 4.5 } });
-  });
-  const byFile = new Map<string, PropSpec>();
-  for (const f of interior.furniture) {
-    if (!f.file) continue;
-    let s = byFile.get(f.file);
-    if (!s) byFile.set(f.file, (s = { file: f.file, hide: [], slots: [], fit: { box: f.size.clone() }, parent: interior.group, shadows: false }));
-    s.hide.push(f.object);
-    s.slots.push(new THREE.Matrix4().compose(f.position, new THREE.Quaternion().setFromAxisAngle(v(0, 1, 0), f.rotationY), v(1, 1, 1)));
-  }
-  specs.push(...byFile.values());
-
-  /* ------------------------------ Render loop ------------------------------ */
-  const clock = new THREE.Timer();
-  let running = false;
-  let covered = false;
-  let raf = 0;
-  const viewOff = { x: 0, y: 0 };
-  let frameAvg = 16;
-  let frames = 0;
-  const lookDir = new THREE.Vector3();
-  let lastYaw = 99;
-  const tgt = new THREE.Vector3();
-  const right = new THREE.Vector3();
-  const upv = new THREE.Vector3();
-  const showOverlay = { o: 0 };
-  let fov = 40;
-  let labelsOn = 0;
-  let lastScrub = -1;
-
   const sectionAt = (y: number) => {
     let name = stops[0]?.name ?? 'hero';
-    for (const s of stops) if (y >= s.top - innerHeight * 0.5) name = s.name;
-    if (stops.length && y > stops[stops.length - 1].top + stops[stops.length - 1].h - innerHeight * 0.5) name = 'gallery';
+    for (const s of stops) if (y >= s.top - vh() * 0.5) name = s.name;
+    const last = stops[stops.length - 1];
+    if (last && y > last.top + last.h - vh() * 0.5) name = 'gallery';
     return name;
   };
-
-  const onSection = (name: string, prev: string) => {
-    if (poi && !interact.explore.active) closePoi();
-    if (prev === 'homes') {
-      station = -1;
-      hooks.onStation?.(-1);
-      selectedBuilding = null;
-      refreshOutlines();
-      if (camMode === 'unit') { focusUnit(null); hooks.onUnitPicked(null); }
-    }
-    hooks.onChapter?.(name);
-    if (prev === 'inside' && camMode === 'interior') exitInterior();
-    if (name === 'register' && mode === 'day' && !shot) setLighting('sunset');
+  // the playhead: the scroll, smoothed by ScrollTrigger's scrub so a flick of the wheel glides rather than jumps
+  const play = { p: 0 };
+  let trigger: ScrollTrigger | null = null;
+  const bindScroll = () => {
+    trigger?.kill();
+    const tw = gsap.fromTo(play, { p: 0 }, { p: 1, ease: 'none', paused: true });
+    trigger = ScrollTrigger.create({ start: 0, end: 'max', scrub: 0.85, animation: tw });
+  };
+  /** the tour camera at a (fractional) frame */
+  const camAt = (f: number): Cam => {
+    const i = clamp(Math.floor(f), 0, N - 2), a = clamp(f - i, 0, 1);
+    const r0 = TOUR.frames[i], r1 = TOUR.frames[i + 1];
+    const L = (k: number) => r0[k] + (r1[k] - r0[k]) * a;
+    return { p: [L(0), L(1), L(2)], t: [L(3), L(4), L(5)], fov: TOUR.fov, off: [L(6), 0] };
+  };
+  // the pointer turns the camera a little (fine pointers only)
+  const look = { x: 0, y: 0, tx: 0, ty: 0 };
+  const lookable = matchMedia('(pointer: fine)').matches && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (lookable) addEventListener('pointermove', (e) => { look.tx = (e.clientX / innerWidth) * 2 - 1; look.ty = (e.clientY / innerHeight) * 2 - 1; }, { passive: true });
+  const lookAround = (c: Cam): Cam => {
+    if (Math.abs(look.x) + Math.abs(look.y) < 1e-4) return c;
+    const f = sub(c.t, c.p), dist = Math.hypot(f[0], f[1], f[2]);
+    const yaw = -look.x * 0.03, pitch = -look.y * 0.018;
+    const cy = Math.cos(yaw), sy = Math.sin(yaw);
+    let d = norm([f[0] * cy - f[2] * sy, f[1], f[0] * sy + f[2] * cy]);
+    const el = Math.asin(clamp(d[1], -0.99, 0.99)) + pitch, h = Math.hypot(d[0], d[2]) || 1;
+    d = [(d[0] / h) * Math.cos(el), Math.sin(el), (d[2] / h) * Math.cos(el)];
+    return { ...c, t: [c.p[0] + d[0] * dist, c.p[1] + d[1] * dist, c.p[2] + d[2] * dist] };
   };
 
-  const tick = () => {
-    raf = requestAnimationFrame(tick);
-    clock.update();
-    const dt = Math.min(clock.getDelta(), 0.1);
-    if (covered) return;
-    const t0 = performance.now();
-    waterUniforms.uTime.value += dt;
-    roadUpdate(dt);
-    skyUniforms.uTime.value += dt;
-    sky.position.copy(camera.position);
-    const y = scrollY;
-    const vh = innerHeight;
-
-    const name = shot ? shot : sectionAt(y);
-    if (name !== active) { const prev = active; active = name; onSection(name, prev); }
-
-    // the evening deepens as you scroll (sunset mode)
-    const prog = shot ? 0 : clamp01(y / maxScroll);
-    light.scrub += (prog - light.scrub) * 0.05;
-    if (Math.abs(light.scrub - lastScrub) > 0.0015 && light.t > 0.01) {
-      lastScrub = light.scrub;
-      applyLight();
+  /* ------------------------------------------------- stills: viewpoints, rooms, pins over the scene -- */
+  const stillImgs = new Map<string, HTMLImageElement>();
+  const stillReady = new Map<string, Promise<void>>();
+  const big = () => !isMobile() && Math.max(innerWidth, (innerHeight * 16) / 9) * (devicePixelRatio || 1) > 1480;
+  const loadStill = (n: string) => {
+    if (!stillReady.has(n)) {
+      const im = new Image(); im.alt = ''; im.decoding = 'async'; im.draggable = false;
+      im.src = `${BASE}renders/${n}${big() ? '' : '-1280'}.webp`;
+      stillImgs.set(n, im); frame.insertBefore(im, ov);
+      stillReady.set(n, im.decode().catch(() => undefined));
     }
-
-    // scroll pose + overrides
-    st.set(proxy.tx, proxy.ty, proxy.tz);
-    fromSph(sp, st, proxy.lr, proxy.th, proxy.ph);
-    camera.position.copy(sp).lerp(ov.p, ov.blend);
-    tgt.copy(st).lerp(ov.t, ov.blend);
-    const exploring = interact.explore.active;
-    if (exploring) {
-      interact.explore.pose(exploreCam.p, exploreCam.t);
-      camera.position.copy(exploreCam.p);
-      tgt.copy(exploreCam.t);
-    } else if (camMode === 'interior' && ov.blend > 0.98) {
-      look.sy += (look.yaw + look.gy - look.sy) * 0.08;
-      look.sp += (look.pitch + look.gp - look.sp) * 0.08;
-      lookDir.copy(ov.t).sub(ov.p).normalize();
-      lookDir.applyAxisAngle(v(0, 1, 0), -look.sy);
-      right.crossVectors(lookDir, v(0, 1, 0)).normalize();
-      lookDir.applyAxisAngle(right, -look.sp);
-      tgt.copy(camera.position).addScaledVector(lookDir, 5);
-    } else if (finePointer && !shot && !exploring) {
-      // mouse parallax: the camera drifts gently towards the cursor
-      mouse.sx += (mouse.x - mouse.sx) * 0.035;
-      mouse.sy += (mouse.y - mouse.sy) * 0.035;
-      const dist = camera.position.distanceTo(tgt);
-      lookDir.copy(tgt).sub(camera.position).normalize();
-      right.crossVectors(lookDir, v(0, 1, 0)).normalize();
-      upv.crossVectors(right, lookDir).normalize();
-      const k = dist * 0.028 * (camMode === 'unit' ? 0.5 : 1);
-      camera.position.addScaledVector(right, mouse.sx * k).addScaledVector(upv, -mouse.sy * k * 0.55);
-      tgt.addScaledVector(right, mouse.sx * k * 0.25).addScaledVector(upv, -mouse.sy * k * 0.12);
-    }
-    camera.lookAt(tgt);
-    // compass: 0 when looking north (-Z), positive when turning east
-    const yaw = Math.atan2(tgt.x - camera.position.x, -(tgt.z - camera.position.z));
-    if (Math.abs(yaw - lastYaw) > 0.003) { lastYaw = yaw; hooks.onHeading?.(yaw); }
-
-    // a wider lens indoors (~28 mm) so rooms read at their real proportions
-    const baseFov = camMode === 'interior' ? 40 + 16 * ov.blend : 40;
-    fov += (baseFov - fov) * 0.06;
-    const near = camera.position.y > 600 ? 8 : ov.blend > 0.5 && camMode === 'interior' ? 0.08 : 0.5;
-    if (camera.near !== near || Math.abs(camera.fov - fov) > 0.01) { camera.near = near; camera.fov = fov; camera.updateProjectionMatrix(); }
-
-    // framing offset so the subject sits beside (desktop) or above (mobile) the text panel
-    const inInterior = camMode === 'interior' ? 1 : 0;
-    const tx = exploring ? 0 : proxy.ox * (1 - ov.blend * (inInterior ? 1 : 0.4));
-    const ty = exploring ? 0 : proxy.oy * (1 - ov.blend * (inInterior ? 1 : 0.2));
-    viewOff.x += (tx - viewOff.x) * 0.05;
-    viewOff.y += (ty - viewOff.y) * 0.05;
-    camera.setViewOffset(innerWidth, innerHeight, -viewOff.x * innerWidth, -viewOff.y * innerHeight, innerWidth, innerHeight);
-
-
-    // homes: overlay rises floor by floor with the scroll
-    const homes = secTop('homes');
-    const r = homes ? clamp01((y - homes.top + vh * 0.75) / (vh * 1.1)) : 0;
-    const wantOverlay = active === 'homes' || shot === 'homes' ? 1 : 0;
-    showOverlay.o += (wantOverlay - showOverlay.o) * 0.06;
-    reveal.value = PLATEAU + (shot ? 1 : r) * (PLINTH + 4 * FLOOR_H + 1.5) - 0.2;
-    overlayMat.opacity = showOverlay.o * 0.6;
-    B.overlay.visible = showOverlay.o > 0.01;
-    pickable = active === 'homes' && showOverlay.o > 0.5 && !exploring;
-
-    // setting: labels appear one by one as you scroll through the chapter
-    const loc = secTop('location');
-    const lp = loc ? clamp01((y - loc.top + vh * 0.6) / (vh * 1.0)) : 0;
-    labelsOn += ((active === 'location' ? 1 : 0) - labelsOn) * 0.06;
-    for (const { l, el, i } of labels) place(el, l.pos, labelsOn > 0.5 && (l.home || lp > 0.12 + i * 0.14));
-    if (camMode === 'interior' && ov.blend > 0.9) hotspots.forEach((h) => !h.hidden && place(h, toWorld(roomById(h.dataset.room as RoomId).hotspot), true));
-    else hotspots.forEach((h) => h.classList.remove('on'));
-    place(tip, hovered >= 0 ? B.slots[hovered].facade.clone().add(v(0, 2.2, 0)) : camera.position, hovered >= 0 && pickable);
-
-    // the scene is the interface: pins on amenities/parking/buildings, building hover outside the picker
-    const pinSections = ['location', 'pool', 'gardens', 'gym', 'parking', 'garage', 'homes']; // hero stays clean for the headline
-    interact.update(dt, {
-      showPins: !shot && (exploring || (pinSections.includes(active) && camMode !== 'interior' && !(active === 'homes' && selected >= 0))),
-      pickBuildings: !shot && (exploring || active === 'hero' || active === 'location'),
-      kinds: exploring ? undefined : active === 'homes' ? ['building'] : active === 'hero' || active === 'location' ? ['building', 'parking', 'amenity'] : ['amenity', 'parking'],
-    });
-
-    renderer.render(scene, camera);
-
-    // adaptive resolution: if frames are slow, drop the pixel ratio a step
-    frameAvg = frameAvg * 0.95 + (performance.now() - t0 + dt * 1000) * 0.5 * 0.05;
-    if (++frames % 90 === 0 && frameAvg > 30 && dpr > 1) {
-      dpr = Math.max(1, dpr - 0.25);
-      renderer.setPixelRatio(dpr);
-    }
+    return stillReady.get(n)!;
   };
-  const start = () => {
-    if (running) return;
-    running = true;
-    clock.update();
-    raf = requestAnimationFrame(tick);
+  let still = '', stillWant = '';
+  const showStill = async (n: string) => {
+    stillWant = n;
+    if (n === still) return;
+    if (n) await loadStill(n);
+    if (stillWant !== n) return;
+    const prev = still; still = n;
+    if (n) stillImgs.get(n)!.classList.add('is-on');
+    if (prev) stillImgs.get(prev)?.classList.remove('is-on');
+    dirty = true;
   };
-  const stop = () => {
-    running = false;
-    cancelAnimationFrame(raf);
-  };
-  document.addEventListener('visibilitychange', () => (document.hidden ? stop() : start()));
-  // the gallery and footer are opaque: stop rendering once they cover the screen
-  const gallery = document.getElementById('gallery');
-  if (gallery)
-    new IntersectionObserver(([e]) => { covered = e.boundingClientRect.top <= 0; }, { threshold: [0, 0.01, 0.99, 1], rootMargin: '0px 0px -99% 0px' }).observe(gallery);
 
-  addEventListener('resize', () => {
-    renderer.setSize(innerWidth, innerHeight, false);
-    camera.aspect = innerWidth / innerHeight;
-    camera.updateProjectionMatrix();
+  /* ------------------------------------------------------------ modes: stations, rooms, pois -- */
+  let mode: 'scroll' | 'station' | 'interior' | 'poi' = 'scroll';
+  let active = '', station = -1, room = 'living', poi: string | null = null;
+  let selected: string | null = null, hovered: string | null = null, filter = 'all', bfilter = 'all';
+  const stillFor = () => (mode === 'station' ? 'st-' + STATIONS[station] : mode === 'interior' ? 'room-' + room : mode === 'poi' && poi && SV[poi] && poi !== active ? poi : '');
+  const refresh = () => showStill(stillFor());
+  let cam: Cam = camAt(0), fNow = 0;
+  /** the camera of what is on screen: a still's, or the live one */
+  const camNow = (): Cam => (still ? SV[still] : cam);
+
+  /* -------------------------------------------------------------------------------- overlays -- */
+  const geo = { left: 0, top: 0, iw: 0, ih: 0 };
+  const layout = () => {
+    const W = innerWidth, H = innerHeight;
+    const iw = Math.max(W, (H * 16) / 9), ih = (iw * 9) / 16;
+    let left = (W - iw) / 2;
+    // phones see a narrow slice of the 16:9 picture: keep the camera's subject (where the lens shift puts it) in view
+    if (isMobile()) left = clamp(W / 2 - (0.5 + camNow().off[0]) * iw, W - iw, 0);
+    Object.assign(geo, { left, top: (H - ih) / 2, iw, ih });
+    frame.style.width = `${iw}px`; frame.style.height = `${ih}px`;
+    frame.style.transform = `translate(${left}px, ${geo.top}px)`;
+  };
+  const blockers = () => {
+    const out: DOMRect[] = [];
+    const panel = document.querySelector(`[data-cam="${active}"] .panel`);
+    for (const e of [panel, document.querySelector('.rail')]) { const r = e?.getBoundingClientRect(); if (r && r.width && r.height && r.right > 0 && r.left < innerWidth) out.push(r); }
+    return out;
+  };
+  const pins = PINS.map((h) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = `pin pin--${h.kind}`; b.dataset.id = h.id;
+    let subtitle = h.subtitle;
+    if (h.id.startsWith('bld-')) { const homes = UNITS.filter((u) => u.building === h.id.slice(4)); subtitle = `${homes.filter((u) => u.status === 'available').length} of ${homes.length} homes available`; }
+    b.innerHTML = '<span class="pin-dot"></span><span class="pin-card"><b class="pin-title"></b><span class="pin-sub"></span></span>';
+    b.querySelector('.pin-title')!.textContent = h.title; b.querySelector('.pin-sub')!.textContent = subtitle;
+    b.setAttribute('aria-label', `${h.title} · ${subtitle}`);
+    b.addEventListener('pointerenter', () => b.classList.add('is-hover'));
+    b.addEventListener('pointerleave', () => b.classList.remove('is-hover'));
+    b.addEventListener('click', (e) => { e.stopPropagation(); openPoi(h.id); });
+    ov.appendChild(b);
+    return { h, el: b, x: 0, y: 0, ok: false };
   });
-  ScrollTrigger.addEventListener('refresh', () => {
-    // rebuild only when the layout actually changed (refresh fires on resize)
-    const sig = document.documentElement.scrollHeight + 'x' + innerHeight + 'x' + innerWidth;
-    if (sig !== lastSig) { lastSig = sig; buildPath(); }
+  const marks = MARKS.map((l, i) => {
+    const el = document.createElement('div');
+    el.className = 'lbl' + (l.home ? ' home' : '');
+    el.innerHTML = '<div class="lbl-card"><b></b><span></span></div>';
+    el.querySelector('b')!.textContent = l.title; el.querySelector('span')!.textContent = l.time;
+    ov.appendChild(el);
+    return { l, el, i, x: 0, y: 0, ok: false };
   });
-  let lastSig = '';
+  const roomSpots = ROOMS.map((r) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'hotspot'; b.dataset.room = r.id; b.textContent = r.label; b.hidden = true;
+    b.addEventListener('click', () => goRoom(r.id));
+    ov.appendChild(b);
+    return { r, el: b };
+  });
+  const tip = document.createElement('div'); tip.className = 'lbl'; ov.appendChild(tip);
 
-  /* ------------------------------ Lighting toggle ------------------------------ */
-  const setLighting = (m: 'day' | 'sunset') => {
-    mode = m;
-    hooks.onLighting(m);
-    gsap.to(light, {
-      t: m === 'sunset' ? 1 : 0,
-      duration: 4.2,
-      ease: 'sine.inOut',
-      overwrite: true,
-      onUpdate: () => applyLight(),
-      onComplete: () => { applyLight(true); bakeEnv(); },
-    });
-  };
-
-  /* ------------------------------ Warm up & go ------------------------------ */
-  buildPath();
-  lastSig = document.documentElement.scrollHeight + 'x' + innerHeight + 'x' + innerWidth;
-  if (shot) {
-    const s = poseVals(poses[shot] ? shot : 'hero');
-    Object.assign(proxy, s);
-    ScrollTrigger.getAll().forEach((t) => t.disable(false));
+  // the apartments: one outline each, re-projected as the camera moves; shown when its façade faces the camera unblocked
+  const unitPolys = new Map<string, SVGPolygonElement>();
+  const unitTop = new Map<string, [number, number]>();
+  for (const w of WUNITS) {
+    const poly = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+    poly.dataset.id = w.id; poly.style.display = 'none';
+    poly.addEventListener('pointerenter', () => { hovered = w.id; recolor(); });
+    poly.addEventListener('pointerleave', () => { if (hovered === w.id) { hovered = null; recolor(); } });
+    poly.addEventListener('click', () => { focusUnit(w.id); hooks.onUnitPicked(w.id); });
+    svg.appendChild(poly);
   }
-  progress(0.85);
-  await renderer.compileAsync(scene, camera);
-  progress(1);
-  start();
-  await nextFrame();
-  await nextFrame();
-  stage.classList.add('is-live');
-  hooks.onLighting(mode);
-  // models stream in after the scene is live, one at a time
-  const modelsDone = loadProps(scene, specs, () => { renderer.shadowMap.needsUpdate = true; });
+  const unitsView = () => (mode === 'station' && still.startsWith('st-')) || (mode === 'scroll' && active === 'homes');
+  const drawUnits = (c: Cam) => {
+    unitPolys.clear(); unitTop.clear();
+    const on = unitsView();
+    const P = projector(c);
+    for (const poly of Array.from(svg.children) as SVGPolygonElement[]) {
+      const w = WUNITS.find((x) => x.id === poly.dataset.id)!;
+      const pts: [number, number][] = [];
+      let ok = on && dot(w.normal, sub(c.p, w.facade)) > 0 && !occluded(c.p, w.facade, w.building);
+      if (ok) {
+        const m = w.box;
+        for (const cx of [-0.5, 0.5]) for (const cy of [-0.5, 0.5]) for (const cz of [-0.5, 0.5]) {
+          const X = [m[0] * cx + m[4] * cy + m[8] * cz + m[12], m[1] * cx + m[5] * cy + m[9] * cz + m[13], m[2] * cx + m[6] * cy + m[10] * cz + m[14]];
+          const q = P(X); if (q.z <= 0) ok = false;
+          pts.push([q.u * geo.iw, q.v * geo.ih]);
+        }
+      }
+      if (!ok) { poly.style.display = 'none'; continue; }
+      const hp = hull(pts);
+      poly.setAttribute('points', hp.map((q) => q.map((v) => v.toFixed(1)).join(',')).join(' '));
+      poly.style.display = '';
+      unitPolys.set(w.id, poly);
+      unitTop.set(w.id, [hp.reduce((a, q) => a + q[0], 0) / hp.length, Math.min(...hp.map((q) => q[1]))]);
+    }
+    recolor();
+  };
+  const recolor = () => {
+    for (const u of UNITS) {
+      const poly = unitPolys.get(u.id); if (!poly) continue;
+      const match = (filter === 'all' || String(u.type.beds) === filter) && (bfilter === 'all' || u.building === bfilter);
+      poly.style.fill = match ? STATUS_COLOR[u.status] : STATUS_COLOR.muted;
+      poly.dataset.st = match ? u.status : 'muted';
+      poly.classList.toggle('is-dim', !match);
+      poly.classList.toggle('is-hover', hovered === u.id && match);
+      poly.classList.toggle('is-sel', selected === u.id);
+    }
+    const u = hovered ? UNITS.find((x) => x.id === hovered) : null;
+    const at = hovered ? unitTop.get(hovered) : null;
+    tip.classList.toggle('on', !!(u && at));
+    if (u && at) {
+      tip.innerHTML = `<div class="lbl-card"><b>${u.id}</b><span>${STATUS_LABEL[u.status]}${u.status === 'sold' ? '' : ' · ' + fmtPrice(u.price)}</span></div>`;
+      tip.style.transform = `translate(${at[0]}px, ${at[1] - 6}px) translate(-50%, -100%)`;
+    }
+  };
+  const overlays = () => {
+    const c = camNow();
+    const P = projector(c);
+    for (const p of pins) { const q = P(p.h.pos); p.ok = q.z > 0 && q.u > 0.02 && q.u < 0.98 && q.v > 0.04 && q.v < 0.96; p.x = q.u * geo.iw; p.y = q.v * geo.ih; p.el.style.transform = `translate(${p.x - 8}px, ${p.y}px) translateY(-50%)`; }
+    for (const m of marks) { const q = P(m.l.pos); m.ok = q.z > 0; m.x = q.u * geo.iw; m.y = q.v * geo.ih; m.el.style.transform = `translate(${m.x}px, ${m.y}px) translate(-50%, -100%)`; }
+    for (const h of roomSpots) { const q = P(h.r.hotspot); h.el.style.transform = `translate(${q.u * geo.iw}px, ${q.v * geo.ih}px) translate(-50%, -50%)`; h.el.dataset.ok = String(q.z > 0 && q.u > 0.03 && q.u < 0.97 && q.v > 0.05 && q.v < 0.95); }
+    drawUnits(c);
+    hooks.onHeading?.(Math.atan2(c.t[0] - c.p[0], -(c.t[2] - c.p[2])));
+    visibility();
+  };
+  /** what the overlays show: pins and labels only while the camera is at (or nearly at) the chapter's view */
+  const atRest = () => {
+    const h = holds.get(active === 'homes' || PIN_CHAPTERS.includes(active) || active === 'location' ? active : '');
+    return !!h && fNow >= h[0] - 3 && fNow <= h[1] + 3;
+  };
+  const visibility = () => {
+    const block = blockers();
+    const covered = (wx: number, wy: number) => block.some((b) => wx > b.left - 230 && wx < b.right + 14 && wy > b.top - 24 && wy < b.bottom + 24);
+    const kinds = active === 'homes' ? ['building'] : ['amenity', 'parking'];
+    const rest = still ? mode === 'poi' || mode === 'station' : atRest();
+    const pinsOn = PIN_CHAPTERS.includes(active) && mode !== 'interior' && !(active === 'homes' && selected) && rest;
+    for (const p of pins) p.el.classList.toggle('is-on', pinsOn && p.ok && kinds.includes(p.h.kind) && !covered(geo.left + p.x, geo.top + p.y));
+    const loc = stops.find((x) => x.name === 'location');
+    const lp = loc ? clamp((scrollY - loc.top + vh() * 0.6) / vh(), 0, 1) : 0;
+    for (const m of marks) m.el.classList.toggle('on', !still && active === 'location' && rest && m.ok && (m.l.home || lp > 0.12 + m.i * 0.14) && !block.some((b) => geo.left + m.x > b.left - 12 && geo.left + m.x < b.right + 12 && geo.top + m.y > b.top - 12 && geo.top + m.y < b.bottom + 40));
+    for (const h of roomSpots) h.el.classList.toggle('on', mode === 'interior' && !h.el.hidden && h.el.dataset.ok === 'true');
+    svg.style.opacity = unitsView() && (still || atRest()) ? '1' : '0';
+  };
 
-  const api: WorldApi = {
+  /* ------------------------------------------------------------------------------------- api -- */
+  const focusUnit = (id: string | null) => {
+    selected = id;
+    // the homes view shows every apartment; anywhere else, the sea-side viewpoint does
+    if (id && !unitPolys.has(id)) {
+      if (mode === 'interior') exitInterior(false);
+      goStation(0);
+    }
+    recolor(); visibility();
+  };
+  const goStation = (i: number) => {
+    if (mode === 'interior') exitInterior(false);
+    station = (i + STATIONS.length) % STATIONS.length; mode = 'station';
+    hooks.onStation?.(station); refresh();
+  };
+  const goRoom = (id: string) => {
+    if (mode !== 'interior') { enterInterior(id); return; }
+    room = id; roomSpots.forEach((h) => (h.el.hidden = h.r.id === id)); refresh();
+  };
+  const enterInterior = (id = 'living') => {
+    if (selected) { selected = null; hooks.onUnitPicked(null); }
+    mode = 'interior'; room = id;
+    roomSpots.forEach((h) => (h.el.hidden = h.r.id === id));
+    hooks.onInterior(true); refresh();
+    document.querySelector('.look-hint')?.setAttribute('hidden', '');
+  };
+  const exitInterior = (back = true) => {
+    if (mode !== 'interior') return;
+    mode = 'scroll'; roomSpots.forEach((h) => (h.el.hidden = true));
+    hooks.onInterior(false); if (back) refresh();
+  };
+  const openPoi = (id: string) => {
+    if (active === 'homes' && id.startsWith('bld-')) {
+      bfilter = id.slice(4); recolor(); hooks.onBuildingFilter?.(bfilter); return;
+    }
+    if (mode === 'interior') exitInterior(false);
+    poi = id; mode = SV[id] && id !== active ? 'poi' : mode;
+    pins.forEach((p) => p.el.classList.toggle('is-active', p.h.id === id));
+    hooks.onInfo?.(id); refresh();
+  };
+  const closePoi = (back = true) => {
+    if (!poi) return;
+    poi = null; pins.forEach((p) => p.el.classList.remove('is-active'));
+    hooks.onInfo?.(null);
+    if (mode === 'poi') { mode = 'scroll'; if (back) refresh(); }
+  };
+  const onSection = (name: string, prev: string) => {
+    if (poi) closePoi(false);
+    if (hovered) { hovered = null; recolor(); }
+    if (prev === 'homes' || mode === 'station') {
+      station = -1; hooks.onStation?.(-1);
+      if (mode === 'station') mode = 'scroll';
+      if (selected) { selected = null; hooks.onUnitPicked(null); recolor(); }
+    }
+    if (prev === 'inside' && mode === 'interior') exitInterior(false);
+    if (mode === 'poi') mode = 'scroll';
+    hooks.onChapter?.(name);
+    refresh();
+  };
+
+  /* -------------------------------------------------------------------------- camera and drawing -- */
+  let dirty = true, sizeKey = '';
+  const resize = () => {
+    const W = innerWidth, H = innerHeight;
+    // at most ~2.4 M pixels a frame, and never above 1.5 device pixels per CSS pixel
+    const pr = Math.min(devicePixelRatio || 1, 1.5, Math.sqrt(2.4e6 / (W * H)));
+    renderer.setPixelRatio(pr); renderer.setSize(W, H, false);
+    sizeKey = `${W}x${H}@${pr}`;
+    dirty = true;
+  };
+  const place = (c: Cam) => {
+    // the full 16:9 picture is the frame; the window shows the part of it the layout puts on screen
+    camera.position.set(c.p[0], c.p[1], c.p[2]);
+    camera.up.set(0, 1, 0);
+    camera.lookAt(c.t[0], c.t[1], c.t[2]);
+    camera.fov = c.fov; camera.aspect = 16 / 9;
+    camera.setViewOffset(geo.iw, geo.ih, -geo.left, -geo.top, innerWidth, innerHeight);
+    // the lens shift: the picture moves sideways by off x its width, like Blender's shift_x
+    camera.projectionMatrix.elements[8] -= (2 * c.off[0] * geo.iw) / innerWidth;
+    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+  };
+  let lastY = -1, lastKey = '';
+  let pose: Cam | null = null;   // dev: a camera set from the console (__world.pose), instead of the tour's
+  const tick = () => {
+    const y = play.p * (ScrollTrigger.maxScroll(window) || 1);
+    const f = clamp(frameAt(y), 0, N - 1);
+    look.x += (look.tx - look.x) * 0.06; look.y += (look.ty - look.y) * 0.06;
+    if (scrollY !== lastY) {
+      lastY = scrollY;
+      const name = sectionAt(scrollY);
+      if (name !== active) { const prev = active; active = name; onSection(name, prev); }
+    }
+    const key = `${f.toFixed(4)}|${look.x.toFixed(4)}|${look.y.toFixed(4)}|${sizeKey}|${still}`;
+    if (key === lastKey && !dirty) return;
+    lastKey = key; dirty = false; fNow = f;
+    cam = pose ?? lookAround(camAt(f));
+    layout();
+    place(cam);
+    cullPlants();
+    renderer.render(scene, camera);
+    overlays();
+  };
+
+  /* --------------------------------------------------------------------------------------- go -- */
+  resize();
+  measure();
+  bindScroll();
+  fNow = clamp(frameAt(scrollY), 0, N - 1);
+  cam = camAt(fNow);
+  active = sectionAt(scrollY);
+  layout(); place(cam);
+  // compile every material before the first frame shows, so the flight does not stall on its first turn
+  renderer.compile(scene, camera);
+  renderer.render(scene, camera);
+  hooks.onChapter?.(active);
+  overlays();
+  hooks.onProgress(1);
+  stage.classList.add('is-live');
+  gsap.ticker.add(tick);
+  let rs = 0;
+  const relayout = () => { cancelAnimationFrame(rs); rs = requestAnimationFrame(() => { resize(); measure(); ScrollTrigger.refresh(); }); };
+  addEventListener('resize', relayout, { passive: true });
+  new ResizeObserver(relayout).observe(document.body);
+  addEventListener('scroll', () => visibility(), { passive: true });
+  renderer.domElement.addEventListener('webglcontextlost', (e) => { e.preventDefault(); console.warn('[scene] WebGL context lost'); });
+
+  // chapter links land where the camera has arrived (the hold), not where the section starts
+  document.addEventListener('click', (e) => {
+    const a = (e.target as HTMLElement).closest<HTMLAnchorElement>('a[href^="#"]');
+    if (!a) return;
+    const id = a.getAttribute('href')!.slice(1);
+    const el = document.getElementById(id);
+    const c = el?.dataset.cam ?? el?.querySelector<HTMLElement>('[data-cam]')?.dataset.cam;
+    if (!c || !holds.has(c)) return;
+    const i = TOUR.chapters.findIndex((x) => x.name === c);
+    const y = keys[i * 2]?.[0];
+    if (y === undefined) return;
+    e.preventDefault();
+    scrollTo({ top: c === 'hero' ? 0 : y + 2, behavior: 'auto' });
+    history.replaceState(null, '', '#' + id);
+  });
+
+  // the plants stream in after the first picture; then the stills the visitor may open, when the browser is idle
+  const plantsDone = loadPlants().catch((err) => console.error('[scene] plants', err));
+  const idle = (cb: () => void) => ((window as unknown as { requestIdleCallback?: (f: () => void) => void }).requestIdleCallback ?? ((f: () => void) => setTimeout(f, 1500)))(cb);
+  plantsDone.then(() => idle(() => { (async () => { for (const n of ['st-south', 'st-east', 'st-north', 'st-west', 'room-living', 'room-kitchen', 'room-bedroom', 'room-terrace']) if (SV[n]) await loadStill(n); })(); }));
+
+  let plantsLoaded = false;
+  plantsDone.then(() => { plantsLoaded = true; dirty = true; });
+  (window as unknown as Record<string, unknown>).__world = {
+    state: () => ({ active, still, mode, station, room, poi, selected, frame: fNow, frames: N, plants: plantsLoaded,
+      meshes: scene.children.length, calls: renderer.info.render.calls, tris: renderer.info.render.triangles,
+      units: unitPolys.size, pinsOn: pins.filter((p) => p.el.classList.contains('is-on')).map((p) => p.h.id), webgl: true }),
+    keys: () => keys,
+    plants: () => plantsDone,
+    look: (x: number, y: number) => { look.tx = look.x = x; look.ty = look.y = y; dirty = true; },
+    // dev server only: what is in the scene, by name, with world bounds and draw state; the scene itself
+    ...(import.meta.env.DEV ? {
+      objects: () => { const out: { name: string; type: string; visible: boolean; order: number; min: number[]; max: number[] }[] = [];
+        scene.traverse((o) => { const m = o as THREE.Mesh; if (!m.isMesh) return; const b = new THREE.Box3().setFromObject(m);
+          out.push({ name: m.name || m.parent?.name || '', type: (m.material as THREE.ShaderMaterial).fragmentShader?.match(/varying[^;]*;/)?.[0] ?? '', visible: m.visible, order: m.renderOrder, min: b.min.toArray().map(Math.round), max: b.max.toArray().map(Math.round) }); });
+        return out; },
+      camera: () => ({ pos: camera.position.toArray(), near: camera.near, far: camera.far }),
+      scene,
+      show: (name: string, on: boolean) => { scene.traverse((o) => { if (o.name === name) o.visible = on; }); dirty = true; },
+      pose: (p: V | null, t?: V, fov = 40) => { pose = p && t ? { p, t, fov, off: [0, 0] } : null; dirty = true; },
+    } : {}),
+  };
+  return {
     focusUnit,
     setFilter: (b, bld) => { filter = b; bfilter = bld; recolor(); },
     station: (i) => goStation(i),
-    enterInterior,
+    enterInterior: () => enterInterior('living'),
     exitInterior: () => exitInterior(),
-    goRoom: (id) => { if (camMode !== 'interior') enterInterior(); goRoom(id as RoomId); },
-    setLighting,
-    explore: setExplore,
-    openPoi: (id) => openPoi(id),
+    goRoom: (id) => goRoom(id),
+    setLighting: () => { /* one light: the scene's evening */ },
+    openPoi,
     closePoi: () => closePoi(),
   };
-
-  // Debug / capture hooks used to render the gallery stills from this very scene.
-  const w = window as unknown as Record<string, unknown>;
-  w.__world = {
-    pose(name: string) { const s = poseVals(name); s.ox = 0; s.oy = 0; camMode = 'scroll'; Object.assign(proxy, s); ov.blend = 0; },
-    set(p: number[], t: number[]) { camMode = 'scroll'; const sph = toSph(v(p[0], p[1], p[2]), v(t[0], t[1], t[2])); Object.assign(proxy, { tx: t[0], ty: t[1], tz: t[2], ...sph, ox: 0, oy: 0 }); ov.blend = 0; },
-    room(id: RoomId) { camMode = 'interior'; const r = roomById(id); ov.p.copy(toWorld(r.eye)); ov.t.copy(toWorld(r.lookAt)); ov.blend = 1; look.yaw = look.pitch = look.sy = look.sp = 0; },
-    light(m: 'day' | 'sunset', scrub = 0) { mode = m; light.t = m === 'sunset' ? 1 : 0; light.scrub = scrub; applyLight(true); bakeEnv(); },
-    capture(type = 'image/webp', q = 0.82) { renderer.render(scene, camera); return canvas.toDataURL(type, q); },
-    info() { return { calls: renderer.info.render.calls, tris: renderer.info.render.triangles, tier, dpr, models: [...availableModels] }; },
-    models: modelsDone,
-  };
-  if (shot) {
-    await modelsDone;
-    w.__shotReady = true;
-  }
-  return api;
 }
